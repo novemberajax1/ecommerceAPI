@@ -32,6 +32,16 @@ const removeItems = [
     .withMessage("Invalid cart item id"),
 ];
 
+//check shipping from body from user during order creation
+const checkShipping = [
+  body("shipping")
+    .trim()
+    .notEmpty()
+    .withMessage("Shipping is required")
+    .isString()
+    .withMessage("Invalid shipping"),
+];
+
 function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
@@ -43,4 +53,4 @@ function inputErrhandle(req, res, next) {
   next();
 }
 
-export { addCartItems, removeItems, inputErrhandle };
+export { addCartItems, removeItems, checkShipping, inputErrhandle };

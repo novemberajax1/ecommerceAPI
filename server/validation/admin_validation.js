@@ -17,18 +17,19 @@ export const adminProductValidate = [
     .trim()
     .notEmpty()
     .withMessage("Quantity is required")
-    .isNumeric()
+    .isInt({ min: 1 }) //set min to 1 when the admin is creating the product
     .withMessage("Invalid quantity"),
 ];
 
-//for the update route at least one need to be provided
+//for the update route for the admin at least one need to be provided
 const allowedFields = ["price", "stock_quantity ", "is_active"];
 
 const requiredUpdateField = body()
   .isObject()
   .custom((value) => {
     return allowedFields.some((field) => {
-      //returns true immediately of one is true
+      //returns true immediately of one is true,
+      //if at least one value is provided
       // and stops iterating thorugh the array
       //at least one is true
       Object.hasOwn(value, field); //check whether each property has a value
@@ -42,6 +43,8 @@ export const adminUpdateProductValidate = [
     .trim()
     .isInt({ min: 1 }) //check valid integer
     .withMessage("Invalid ID "),
+
+  //this check if at least one field is provided after the product id
   requiredUpdateField,
 
   body("price")

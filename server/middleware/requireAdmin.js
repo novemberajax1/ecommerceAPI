@@ -1,16 +1,20 @@
 import db from "../database/postgres";
 
+//Auth middleware
 async function requireAdmin(req, res, next) {
   //the admin defintly will have an id of 1, it will be the seed data inserted before users
   //db access current
-  const { id } = req.auth.userID; //this is inthe JWT payload
+  const id = req.auth.userID; //this is inthe JWT payload
 
   //source of truth, retirn one result
+  // it reflect the current role directly instead of when the JWT has issued
+  //if stored inside the JWT payload
+
   const results = await db.oneOrNone(
     "SELECT role FROM users WHERE id = $1",
     id, //check id
   );
-  //check empty
+  //User not found
   if (results === null) {
     return res.status(404).send({
       error: "Not found",

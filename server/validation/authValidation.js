@@ -1,4 +1,4 @@
-import { body, validateResult } from "express-validator";
+import { body, validationResult } from "express-validator";
 import { sign } from "jsonwebtoken";
 
 export const crendentialValidate = [
@@ -9,7 +9,12 @@ export const crendentialValidate = [
     .isEmail()
     .withMessage("Valid email is required")
     .normalizeEmail(),
-  body("password").trim().notEmpty().withMessage("Password cannot be empty"),
+  body("password")
+    .trim()
+    .notEmpty()
+    .withMessage("Password cannot be empty")
+    .isString()
+    .withMessage("Invalid Password"),
 ];
 
 export function inputErrhandle(req, res, next) {

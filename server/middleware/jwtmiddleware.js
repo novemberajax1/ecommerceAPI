@@ -2,7 +2,7 @@ import { expressjwt } from "express-jwt";
 
 // the middleware extracts the JWT token from the Authrization headr, verifies it and makes the
 //decoded payload available as req.auth
-
+//the server has the jwt secret to decode the jwt
 const JWTAuth = expressjwt({
   secret: process.env.JWT_SECRET,
   algorithms: ["HS256"],

@@ -95,13 +95,6 @@ router.get(
   productSpecific,
   inputErrhandle,
   async (req, res) => {
-    const errorResult = validationResult(req);
-    if (!errorResult.isEmpty()) {
-      return res.status(400).send({
-        error: errors.array(),
-      });
-    }
-
     //postgrs can infer the approproate type in the column
     //postgres can apply it automatically in supported contexts
     const productid = req.params.id;

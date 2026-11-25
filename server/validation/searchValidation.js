@@ -1,5 +1,5 @@
 import { query, param, validationResult } from "express-validator";
-
+//saarch a wide range of product matches specific q pattern
 const productSearch = [
   query("q") //this is a required query paramter
     .trim()
@@ -20,14 +20,19 @@ const productSearch = [
     .trim()
     //this method works for both string and number
     .isInt({ min: 10, max: 100 })
-    .withMessage("Product Items per page should be within 10 and 100")
+    .withMessage("Invalid limit,items per page should be within 10 and 100")
     .toInt(),
 ];
 
+//searches for specific product using id
 const productSpecific = [
-  param("id").trim().notEmpty().withMessage("ProductID is required"),
+  param("id")
+    .trim()
+    .notEmpty()
+    .withMessage("ProductID is required")
+    .isInt()
+    .withMessage("Invalid product id"),
 ];
-
 
 function inputErrhandle(req, res, next) {
   const error = validationResult(req);
@@ -40,4 +45,4 @@ function inputErrhandle(req, res, next) {
   next();
 }
 
-export {productSearch,productSpecific,inputErrhandle}
+export { productSearch, productSpecific, inputErrhandle };

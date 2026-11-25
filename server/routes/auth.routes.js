@@ -8,7 +8,7 @@ import db from "../database/postgres.js";
 import jwt from "jsonwebtoken";
 
 const router = Router();
-
+const DUMMY_HASH = await argon2.hash("random-dummy-hash");
 //use seed scrupt to inject admin data to table before everythig
 
 //authN
@@ -70,9 +70,18 @@ router.post(
       email,
     );
 
-    //password vertificaiton
-    const verified = await argon2.verify(results.password_hash, password);
+    //hash to check, either choose the real hash when the user eixists
+    //or choose the dummy if the user exists
+    //prevent timing attacks, the timing of both of these situations wil be similar
+    //if the user cannot be found,the left hand result is undefined
+    // and  then the dummy hash is used
+    //make the “user not found” path take as long as the “wrong password” path
+    const hash = results.password_hash ?? DUMMY_HASH;
 
+    //password vertificaiton
+    const verified = await argon2.verify(hash, password);
+
+    //also verify the password hash even the user is not found
     if (!verified) {
       res.status(401).send({
         error: "Invalid username or password", //vague error response on purpose

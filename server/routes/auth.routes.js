@@ -1,11 +1,13 @@
 import { Router } from "express";
 import {
   crendentialValidate,
+  credientialLogin,
   inputErrhandle,
 } from "../validation/authValidation.js";
 import argon2 from "argon2";
 import db from "../database/postgres.js";
 import jwt from "jsonwebtoken";
+import { use } from "react";
 
 const router = Router();
 const DUMMY_HASH = await argon2.hash("random-dummy-hash");
@@ -18,7 +20,7 @@ router.post(
   inputErrhandle,
   async (req, res) => {
     //extraction
-    const { email, password } = req.body;
+    const { name, email, password } = req.body;
 
     //hash password
     const passwordHash = await argon2.hash(password);
@@ -26,14 +28,15 @@ router.post(
     //user obj
     //we need to ensure the first one in the db is a admin,
     const userDetails = {
+      uName: name,
       uEmail: email,
       uPhash: passwordHash,
     };
 
     //create user
     const result = await db.one(
-      "INSERT INTO users(email,password_hash) VALUES($1,$2) RETURNING id",
-      [userDetails.uEmail, userDetails.uPhash],
+      "INSERT INTO users(email,password_hash,name) VALUES($1,$2) RETURNING id",
+      [userDetails.uEmail, userDetails.uPhash, userDetails.uName],
     );
 
     //secret to sign
@@ -59,7 +62,7 @@ router.post(
 
 router.post(
   "/auth/login",
-  crendentialValidate,
+  credientialLogin,
   inputErrhandle,
   async (req, res) => {
     const { email, password } = req.body;

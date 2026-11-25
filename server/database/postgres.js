@@ -10,7 +10,8 @@ const db = pgp(process.env.DATABASE_URL);
 //define columns
 //define the schema
 const orderItemColumns = new pgp.helpers.ColumnSet(
-  ["order_id", "product_id", "quantity", "price", "description"], //the columns to be included in the insertion
+  //the columns to be included in the insertion
+  ["order_id", "product_id", "quantity", "price", "description"],
   {
     table: "order_items", //the table name
   },

@@ -684,23 +684,18 @@ router.post(
     //read the even notification
     let notification;
 
-    try {
-      //get signature sent by stripe
-      const signature = req.header["stripe-signature"];
+    //get signature sent by stripe
+    const signature = req.header["stripe-signature"];
 
-      //verify signatre and parse notification
-      //converts the HTTP payload into a notification object
-      //event verification from stripe
-      notification = stripe.parseEventNotification(
-        req.body,
-        signature,
-        //the secret to sign the webhook
-        endpointsec,
-      );
-    } catch (err) {
-      console.error(`Webhook signature verification failed.`, err.message);
-      return res.sendStatus(400);
-    }
+    //verify signatre and parse notification
+    //converts the HTTP payload into a notification object
+    //event verification from stripe
+    notification = stripe.parseEventNotification(
+      req.body,
+      signature,
+      //the secret to sign the webhook
+      endpointsec,
+    );
 
     //check the event type
     //if check out session completed

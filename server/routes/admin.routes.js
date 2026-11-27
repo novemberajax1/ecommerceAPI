@@ -1,7 +1,6 @@
 import { Router } from "express";
-import { query, validationResult } from "express-validator";
-import requireAdmin from "../middleware/requireAdmin";
-import JWTAuth from "../middleware/jwtmiddleware";
+import requireAdmin from "../middleware/requireAdmin.js";
+import JWTAuth from "../middleware/jwtmiddleware.js";
 import {
   adminProductValidate,
   adminUpdateProductValidate,
@@ -9,7 +8,7 @@ import {
   inputErrhandle,
 } from "../validation/admin_validation";
 import db from "../database/postgres";
-import { ExpressValidator } from "express-validator";
+
 const router = Router();
 
 //ADMINSTRATIVE operations
@@ -20,7 +19,7 @@ const router = Router();
 //express json parses incoming json to js types
 //should i set the role attribute in the jwt payload or get from the db
 router.post(
-  "/admin/products",
+  "/products",
   JWTAuth,
   requireAdmin,
   adminProductValidate, //charactersitics of products
@@ -66,7 +65,7 @@ router.post(
 //should set a stock threshold so when the stock reaches a specific amount, it will restock
 //maybe an alter or trigger and decide what do ltrw
 router.patch(
-  "/admin/products/:id",
+  "/products/:id",
   JWTAuth,
   requireAdmin,
   adminUpdateProductValidate,
@@ -141,7 +140,7 @@ router.patch(
 //soft deletion for now , add is active to products to update the status of products
 
 router.delete(
-  "/admin/products/:id",
+  "/products/:id",
   JWTAuth,
   requireAdmin,
   adminDeleteProductValidate,
@@ -170,4 +169,4 @@ router.delete(
   },
 );
 
-export default adminRouter;
+export default router;

@@ -90,34 +90,29 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
 //this is publicly accessible
 
 //specific
-router.get(
-  "/products/:id",
-  productSpecific,
-  inputErrhandle,
-  async (req, res) => {
-    //postgrs can infer the approproate type in the column
-    //postgres can apply it automatically in supported contexts
-    const productid = req.params.id;
+router.get("/:id", productSpecific, inputErrhandle, async (req, res) => {
+  //postgrs can infer the approproate type in the column
+  //postgres can apply it automatically in supported contexts
+  const productid = req.params.id;
 
-    //the product id column is a 64 bit BIGINT
-    const findProduct = db.oneOrNone(
-      "SELECT product_id, description, price, stock_quantity WHERE product_id = $1 AND is_active = TRUE",
-      productid,
-    );
+  //the product id column is a 64 bit BIGINT
+  const findProduct = db.oneOrNone(
+    "SELECT product_id, description, price, stock_quantity WHERE product_id = $1 AND is_active = TRUE",
+    productid,
+  );
 
-    if (!findProduct) {
-      return res.status(404).send({
-        error: "Product not found",
-      });
-    }
-
-    return res.status(200).send({
-      id: findProduct.product_id,
-      name: findProduct.description,
-      price: findProduct.price,
-      stock: findProduct.stock_quantity,
+  if (!findProduct) {
+    return res.status(404).send({
+      error: "Product not found",
     });
-  },
-);
+  }
 
-export default productRouter;
+  return res.status(200).send({
+    id: findProduct.product_id,
+    name: findProduct.description,
+    price: findProduct.price,
+    stock: findProduct.stock_quantity,
+  });
+});
+
+export default router;

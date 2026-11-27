@@ -1,7 +1,10 @@
-import db from "../database/postgres";
+import db from "../database/postgres.js"; //
+//the .js extension is requires for ES module resolution
 
 //Auth middleware
-async function requireAdmin(req, res, next) {
+//name export for easy identification
+//no need to search through everything
+export async function requireAdmin(req, res, next) {
   //the admin defintly will have an id of 1, it will be the seed data inserted before users
   //db access current
   const id = req.auth.userID; //this is inthe JWT payload
@@ -29,5 +32,3 @@ async function requireAdmin(req, res, next) {
   }
   next(); //pass control to req handler
 }
-
-export default requireAdmin;

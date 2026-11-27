@@ -1,7 +1,6 @@
 import { body, validationResult } from "express-validator";
-import { sign } from "jsonwebtoken";
 
-export const crendentialValidate = [
+const crendentialValidate = [
   body("name")
     .trim()
     .notEmpty()
@@ -23,7 +22,7 @@ export const crendentialValidate = [
     .withMessage("Invalid Password"),
 ];
 
-export const credientialLogin = [
+const credientialLogin = [
   body("email")
     .trim()
     .notEmpty()
@@ -39,7 +38,7 @@ export const credientialLogin = [
     .withMessage("Invalid Password"),
 ];
 
-export function inputErrhandle(req, res, next) {
+function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
@@ -49,3 +48,5 @@ export function inputErrhandle(req, res, next) {
   }
   next();
 }
+
+export { crendentialValidate, credientialLogin, inputErrhandle };

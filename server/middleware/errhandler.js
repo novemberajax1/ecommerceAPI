@@ -1,4 +1,4 @@
-const error_handler = (err, req, res, next) => {
+export const error_handler = (err, req, res, next) => {
   //the actual error is logged at error level
   if (res.headersSent) {
     return next(err);
@@ -10,5 +10,3 @@ const error_handler = (err, req, res, next) => {
     error: "Internal server error",
   });
 };
-
-export default error_handler;

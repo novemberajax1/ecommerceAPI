@@ -1,6 +1,6 @@
 import { body, param, validationResult } from "express-validator";
 
-export const adminProductValidate = [
+const adminProductValidate = [
   body("description")
     .trim()
     .notEmpty()
@@ -38,7 +38,7 @@ const requiredUpdateField = body()
   .withMessage("At least one product fiels must be provided");
 
 //set optional
-export const adminUpdateProductValidate = [
+const adminUpdateProductValidate = [
   param("id")
     .trim()
     .isInt({ min: 1 }) //check valid integer
@@ -70,14 +70,14 @@ export const adminUpdateProductValidate = [
     .withMessage("Invalid product status"),
 ];
 
-export const adminDeleteProductValidate = [
+const adminDeleteProductValidate = [
   param("id")
     .trim()
     .isInt({ min: 1 }) //check valid integer
     .withMessage("Invalid product ID"),
 ];
 
-export function inputErrhandle(req, res, next) {
+function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
@@ -87,3 +87,10 @@ export function inputErrhandle(req, res, next) {
   }
   next();
 }
+
+export {
+  adminProductValidate,
+  adminUpdateProductValidate,
+  adminDeleteProductValidate,
+  inputErrhandle,
+};

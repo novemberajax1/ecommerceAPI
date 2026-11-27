@@ -1,6 +1,7 @@
 import { Router } from "express";
-import JWTAuth from "../middleware/jwtmiddleware";
-import { db, insertOrderitems } from "../database/postgres";
+import JWTAuth from "../middleware/jwtmiddleware.js";
+//importing default and named exports from js file
+import db, { insertOrderitems } from "../database/postgres.js";
 import Stripe from "stripe";
 import {
   addCartItems,
@@ -9,8 +10,7 @@ import {
   inputErrhandle,
 } from "../validation/userValidation.js";
 import { randomUUID } from "node:crypto";
-import { check } from "express-validator";
-import { Interface } from "node:readline";
+import express from "express";
 
 const router = Router();
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
@@ -746,5 +746,7 @@ router.post(
     res.sendStatus(200);
   },
 );
-
-export default usersRouter;
+//only one default export per module
+//when importing in the app file, the name written for a default import is a local binding name chosen,
+//not an export name that mst be matched
+export default router;

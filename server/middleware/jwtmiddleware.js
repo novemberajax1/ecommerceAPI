@@ -7,6 +7,8 @@ const JWTAuth = expressjwt({
   secret: process.env.JWT_SECRET,
   algorithms: ["HS256"],
 });
+//using default on this
+//as this is used
 
 export default JWTAuth;
 

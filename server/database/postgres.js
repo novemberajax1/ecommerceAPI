@@ -4,6 +4,8 @@ import pgPromise from "pg-promise";
 //initialize instasnce
 const pgp = pgPromise();
 
+console.log("cwd:", process.cwd());
+console.log("variable defined:", process.env.DATABASE_URL !== undefined);
 //connection
 const db = pgp(process.env.DATABASE_URL);
 
@@ -18,7 +20,8 @@ const orderItemColumns = new pgp.helpers.ColumnSet(
 );
 
 //insertion function
-function insertOrderitems(items) {
+//named export
+export function insertOrderitems(items) {
   //query
   return (
     pgp.helpers.insert(items, orderItemColumns) +
@@ -27,4 +30,6 @@ function insertOrderitems(items) {
 }
 
 //exporting for shareed use
-export { db, insertOrderitems };
+//one db, shared connection pool
+//this should remain default as it is shared across different modules
+export default db;

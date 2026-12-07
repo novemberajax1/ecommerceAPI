@@ -5,11 +5,10 @@ import {
   inputErrhandle,
 } from "../validation/authValidation.js";
 import argon2 from "argon2";
-import db from "../database/postgres.js";
+import db from "../src/database/postgres.js";
 import jwt from "jsonwebtoken";
 
 const router = Router();
-const DUMMY_HASH = await argon2.hash("random-dummy-hash");
 //use seed scrupt to inject admin data to table before everythig
 
 //authN
@@ -32,10 +31,20 @@ router.post(
     };
 
     //create user
-    const result = await db.one(
-      "INSERT INTO users(email,password_hash) VALUES($1,$2) RETURNING id",
+    //enforced email constraint
+    //ON CONFLICT DO NOTIHING skips inserting a row when there is a conflcit, return 0 rows
+    //explicitly alter the behavior of the db
+    const result = await db.oneOrNone(
+      "INSERT INTO users(email,password_hash) VALUES($1,$2,$3) ON CONFLICT (email) DO NOTHING RETURNING id",
       [userDetails.uEmail, userDetails.uPhash],
     );
+
+    //if nothing to return because of conflict no insertion
+    if (!result) {
+      return res.status(409).send({
+        error: "Duplicate credential",
+      });
+    }
 
     //secret to sign
 
@@ -67,20 +76,19 @@ router.post("/login", credientialLogin, inputErrhandle, async (req, res) => {
     email,
   );
 
-  //hash to check, either choose the real hash when the user eixists
-  //or choose the dummy if the user exists
-  //prevent timing attacks, the timing of both of these situations wil be similar
-  //if the user cannot be found,the left hand result is undefined
-  // and  then the dummy hash is used
-  //make the “user not found” path take as long as the “wrong password” path
-  const hash = results.password_hash ?? DUMMY_HASH;
+  //if user not found
+  if (!results) {
+    return res.status(404).send({
+      error: "User not found",
+    });
+  }
 
   //password vertificaiton
-  const verified = await argon2.verify(hash, password);
+  const verified = await argon2.verify(results.password_hash, password);
 
   //also verify the password hash even the user is not found
   if (!verified) {
-    res.status(401).send({
+    return res.status(401).send({
       error: "Invalid username or password", //vague error response on purpose
     });
   }
@@ -89,9 +97,10 @@ router.post("/login", credientialLogin, inputErrhandle, async (req, res) => {
   const secret = process.env.JWT_SECRET;
 
   //generate a token for the usr and sign
+  //the signature is generatred fro, payload, header and secret provided
   const token = jwt.sign({ userID: results.id }, secret, {
     expiresIn: "15m",
-  }); //the signature is generatred fro, payload, header and secret provided
+  });
 
   //send the token back
   return res.status(200).json({
@@ -101,7 +110,7 @@ router.post("/login", credientialLogin, inputErrhandle, async (req, res) => {
 
   //on other endpoints then when the user request protected path, they send the token back,
   //then the JWT middleare extracts, verifies it,the token,
-  //then authoirizatio checks begin who can touch what paths and more
+  //then authorization checks who is allow to access what
 });
 
 export default router;

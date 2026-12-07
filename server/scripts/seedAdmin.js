@@ -1,4 +1,4 @@
-import db from "./postgres.js";
+import db from "../src/database/postgres.js";
 import argon2 from "argon2";
 import "dotenv/config";
 
@@ -15,6 +15,7 @@ try {
 
   //DO NOTHING stops the insertion, skip it
   //so users stay users,
+  //cannot create another admin
   //for now no duplicate admin
   //no other admin created
   // the id is returned foe confirmed creatin of admin
@@ -27,6 +28,7 @@ try {
     [email, hash, role],
   );
   //if created then left else right
+  //shorthand
   console.log(
     adminCreate
       ? `Admin created with id ${adminCreate.id}`
@@ -38,3 +40,6 @@ try {
   //shuts dwon this particular db instance
   await db.$pool.end();
 }
+
+//the env file is located at the root of the project directory (ecommece api)
+//when executing this file, .env was looked up  and it was not found

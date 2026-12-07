@@ -4,7 +4,7 @@ import {
   productSpecific,
   inputErrhandle,
 } from "../validation/searchValidation.js";
-import db from "../database/postgres.js";
+import db from "../src/database/postgres.js";
 
 const router = Router();
 //these routes are public anyone can access it
@@ -20,14 +20,6 @@ const router = Router();
 //http://localhost:3000/products/q?
 //add start later
 router.get("/search", productSearch, inputErrhandle, async (req, res) => {
-  //handle input validation error
-  const errorRes = validationResult(req);
-  if (!errorRes.isEmpty()) {
-    return res.status(400).send({
-      error: errorRes.array(),
-    });
-  }
-
   //item to search for, query parameter
   //how many page and number of results per page
   //default values are set as page and limit are optional
@@ -50,11 +42,12 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
   //USE LILMIT and OFFSET for pagination results
   //order by id in ascending order
   //if some products are updated, postgres does not care about ordering
-  const products = db.any(
+  //select available products
+  const products = await db.any(
     `SELECT product_id, 
       description,
       price, 
-      stock_quantity,
+      stock_quantity
       FROM products
       WHERE description ILIKE $1 AND is_active = TRUE
       ORDER BY product_id 
@@ -76,7 +69,7 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
 
   //expect an array of rows
   const result = products.map((product) => ({
-    id: product.id,
+    id: product.product_id,
     name: product.description,
     unit_price: product.price,
     stock: product.stock_quantity,
@@ -96,9 +89,13 @@ router.get("/:id", productSpecific, inputErrhandle, async (req, res) => {
   const productid = req.params.id;
 
   //the product id column is a 64 bit BIGINT
-  const findProduct = db.oneOrNone(
-    "SELECT product_id, description, price, stock_quantity WHERE product_id = $1 AND is_active = TRUE",
-    productid,
+  const findProduct = await db.oneOrNone(
+    `SELECT 
+     product_id, description, 
+     price, stock_quantity
+     FROM products 
+     WHERE product_id = $1 AND is_active = TRUE`,
+    [productid],
   );
 
   if (!findProduct) {

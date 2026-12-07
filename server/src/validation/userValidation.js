@@ -6,7 +6,7 @@ const addCartItems = [
     .trim()
     .notEmpty()
     .withMessage("Quantity required")
-    .isInt() //check integer strings as well
+    .isInt({ min: 1 }) //check integer strings as well, with a minimunm of 1
     .withMessage("Invalid integer")
     .toInt(), //32 bit integer in db
 
@@ -24,29 +24,34 @@ const addCartItems = [
 //the cart item is 64 bit BIGINT
 
 const removeItems = [
-  param("cid")
+  param("ciID")
     .trim()
     .notEmpty()
     .withMessage("Cart item id required")
-    .toInt()
+    .isInt()
     .withMessage("Invalid cart item id"),
 ];
 
 //check shipping from body from user during order creation
+//enforce at top level app level
+//check empty, check. valid string,normalize string, check valid value
 const checkShipping = [
   body("shipping")
     .trim()
-    .notEmpty()
+    .notEmpty() //check empty
     .withMessage("Shipping is required")
-    .isString()
-    .withMessage("Invalid shipping"),
+    .isString() //check string
+    .withMessage("Invalid shipping")
+    .toLowerCase() //normalize
+    .isIn("standard", "express")
+    .withMessage("Invalid shopping method"),
 ];
 
 function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
-    res.status(400).send({
+    return res.status(400).send({
       error: error.array(),
     });
   }

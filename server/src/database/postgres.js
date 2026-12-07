@@ -4,8 +4,6 @@ import pgPromise from "pg-promise";
 //initialize instasnce
 const pgp = pgPromise();
 
-console.log("cwd:", process.cwd());
-console.log("variable defined:", process.env.DATABASE_URL !== undefined);
 //connection
 const db = pgp(process.env.DATABASE_URL);
 

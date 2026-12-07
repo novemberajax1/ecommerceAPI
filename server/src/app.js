@@ -3,10 +3,10 @@ import morgan, { format } from "morgan";
 import helmet from "helmet";
 import { error_handler } from "./middleware/errhandler.js";
 //this is shorthand for import {router as authRouter}
-import authRouter from "./routes/auth.routes.js"; ///importing using a local binding name
-import productRouter from "./routes/products.routes.js"; //importing using a local binding name
-import userRouter from "./routes/users.routes.js"; //importing using a local binding name
-import adminRouter from "./routes/admin.routes.js"; //importing using a local binding name
+import authRouter from "../routes/auth.routes.js"; ///importing using a local binding name
+import productRouter from "../routes/products.routes.js"; //importing using a local binding name
+import userRouter from "../routes/users.routes.js"; //importing using a local binding name
+import adminRouter from "../routes/admin.routes.js"; //importing using a local binding name
 
 const app = express();
 

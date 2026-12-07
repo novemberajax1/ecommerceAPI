@@ -1,7 +1,10 @@
 import { Router } from "express";
 import JWTAuth from "../middleware/jwtmiddleware.js";
 //importing default and named exports from js file
-import db, { insertOrderitems } from "../database/postgres.js";
+import db, { insertOrderitems } from "../src/database/postgres.js";
+import { v4 as uuidv4 } from "uuid";
+import { groupOrders } from "../../../helpers/groupOrder.js";
+import Decimal from "decimal.js";
 import Stripe from "stripe";
 import {
   addCartItems,
@@ -9,8 +12,8 @@ import {
   checkShipping,
   inputErrhandle,
 } from "../validation/userValidation.js";
-import { randomUUID } from "node:crypto";
 import express from "express";
+import { check } from "express-validator";
 
 const router = Router();
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
@@ -35,24 +38,32 @@ router.get("/carts", JWTAuth, async (req, res) => {
   //calculate one single total for all items in the cart
   //the over window function preserves indivisual outpout rows
   //so cart total on every row
+
+  //an alias assigned to a column can't be referenced by another expression in the select list
+  //The alias comes into existence as a label on the output column when the select list is evaluated
+  //that is why when you use alias and using those alias it will end up in error and the logical order processing of sql clause
+  //The visible names are the input columns and nothing else
+  //the expression is computed from the input row and the alias is then attached to its result as a name
+  //changed the expression of line subtotal and cart Total as if we are using the alias, it is only available in the output column
+  //the most relevant visible columns for this calculation is ci.price and ci.quantity
   const cartDetails = await db.any(
     //take the cart item id and the product id as well
     `SELECT 
-    c.cart_id AS cID,
-    c.createdat AS cCreatedat, 
-    ci.id AS ciID, 
-    ci.product_id AS ciPID,  
-    ci.quantity AS ciQ,
-    ci.created_at ciCreatedat, 
-    ci.price AS ciPrice,  
-    ci.description AS ciDesc,
-    ciQ * ciPrice AS cartItemSubtotal,
-    SUM(ciQ * ciPrice) OVER() AS cartTotal
+    c.cart_id AS "cID",
+    c.createdat AS "cCreatedat", 
+    ci.id AS "ciID", 
+    ci.product_id AS "ciPID",  
+    ci.quantity AS "ciQ",
+    ci.created_at "ciCreatedat", 
+    ci.price AS "ciPrice",  
+    ci.description AS "ciDesc",
+    ci.quantity * ci.price AS "lineSubtotal", 
+    SUM(ci.quantity * ci.price) OVER() AS "cartTotal"
     FROM cart AS c 
     LEFT JOIN cart_items AS ci  
     ON c.cart_id = ci.cart_id 
     WHERE c.user_id = $1`,
-    user_id,
+    [user_id],
   );
 
   //this checks whether the cart exists
@@ -89,9 +100,12 @@ router.get("/carts", JWTAuth, async (req, res) => {
 
       // if the cart is empty , excluding the role with null, taking the row with pid not null
       items: cartDetails
+        //output non null rows
         .filter((detail) => {
-          detail.ciPID !== null;
+          return detail.ciPID !== null; //return non null roles
         })
+        //implicit return
+        //the () starts an expression context,the {} inside is an object literal
         .map((detail) => ({
           id: detail.ciID,
           product_id: detail.ciPID,
@@ -99,7 +113,7 @@ router.get("/carts", JWTAuth, async (req, res) => {
           created_at: detail.ciCreatedat,
           price: detail.ciPrice,
           name: detail.ciDesc,
-          subtotal: detail.cartItemSubtotal, //subtotal for each individual item
+          subtotal: detail.lineSubtotal, //subtotal for each individual item
         })),
     },
   };
@@ -120,24 +134,26 @@ router.post(
     //the id to identify the user
     const id = req.auth.userID;
     //user requested product and quantity
-    const { quantityWanted, pID } = req.body;
+    const { quantity, pID } = req.body;
 
     //check whethrre the product exists, active and stock
     //user only add available products
     //and specified amount
-    //using bigger or equal to give more flexibility to users
+    //the user requested amount can be equal to the current product stock or
+    //the user requested amount is smaller or bigger than the current stock
+
     const productInfo = await db.oneOrNone(
       `SELECT product_id, price, description,stock_quantity 
-      FROM products WHERE product_id = $1 
+      FROM products 
+      WHERE product_id = $1 
       AND stock_quantity >= $2 
       AND is_active = TRUE`,
-      pID,
-      quantityWanted,
+      [pID, quantity],
     );
 
     //product do not exists
-    if (productInfo === null) {
-      res.status(404).json({
+    if (!productInfo) {
+      return res.status(404).json({
         error: "Product not found",
       });
     }
@@ -145,10 +161,10 @@ router.post(
     //check if the requested amount is bigger than the eisting quantity
     //the resource state is not as expected, conflicts with the current state of the resource
     //user then can send another requests to buy if stock is replenished
-    if (productInfo.stock_quantity < quantityWanted) {
+    if (productInfo.stock_quantity < quantity) {
       res.status(409).json({
         error: "Insufficient stock",
-        reqStock: quantityWanted, //requested stock
+        reqStock: quantity, //requested stock
         actualStock: productInfo.stock_quantity, //actual stock
       });
     }
@@ -156,32 +172,41 @@ router.post(
     let cartID;
 
     //check if user has a cart or not
+    //RETURNING are not suitable in select
     const cartExists = await db.oneOrNone(
-      "SELECT cart_id FROM cart WHERE user_id = $1 RETURNING cart_id",
+      "SELECT cart_id FROM cart WHERE user_id = $1",
       id,
     );
 
     //cart do not exists
-    if (cartExists === null) {
+    //if a user does not have a cart , then we create a cart
+    //then we attempt to create another cart for the user, but now the cart existsted for the user
+    //so we use the existing cart id instead of creating aothe cart
+    //the userid is unique constrained in the db to avoid making duplicates carts for one user
+    if (!cartExists) {
       //create one and returning the new cart id
       const newCart = await db.one(
-        "INSERT INTO cart (user_id) VALUES($1) RETURNING cart_id",
+        "INSERT INTO cart (user_id) VALUES($1) RETURNING cart_id ON CONFLICT DO NOTHING",
         id,
       );
       //new id for new cart, store it in here
       cartID = newCart.cart_id;
+    } else {
+      //we use the existing cart id
+      cartID = cartExists.cart_id;
     }
-
-    cartID = cartExists.cart_id;
 
     //insertion , enforced no duplication product items
     const cartItems = await db.one(
-      `INSERT INTO cart_items (description,quantity, cart_id, product_id,price) 
-    VALUES ($1, $2, $3, $4, $5) 
-    RETURNING *`,
+      `INSERT INTO 
+       cart_items AS ci (description,quantity, cart_id, product_id,price) 
+       VALUES ($1, $2, $3, $4, $5) 
+       RETURNING ci.id, ci.description, 
+       ci.quantity, ci.cart_id,
+       ci.product_id, ci.price, ci.created_at`,
       [
         productInfo.description,
-        quantityWanted, //user requested quantity
+        quantity, //user requested quantity
         cartID, //the cart, either new or existing
         productInfo.product_id, //the official product id
         productInfo.price, //the price from products table
@@ -190,7 +215,8 @@ router.post(
 
     //items created, return info confirmation
     return res.status(201).json({
-      itemsID: cartItems.id,
+      cartid: cartItems.cart_id, //use assoicated cart
+      itemsID: cartItems.id, //user associated cart items
       description: cartItems.description,
       quantity: cartItems.quantity,
       pID: cartItems.product_id,
@@ -203,7 +229,7 @@ router.post(
 //which cart item in which cart to remove from
 //remove item
 router.delete(
-  "/cart/items/:cartItemid",
+  "/cart/items/:ciID",
   JWTAuth,
   removeItems,
   inputErrhandle,
@@ -218,11 +244,11 @@ router.delete(
     //do a reverse check
     const checkCart = await db.oneOrNone(
       "SELECT cart_id FROM cart WHERE user_id = $1",
-      uID,
+      [uID],
     );
 
     //if the cart do not exists
-    if (checkCart === null) {
+    if (!checkCart) {
       return res.status(404).send({
         error: "Cart not found",
       });
@@ -237,8 +263,7 @@ router.delete(
     //and the id for the cart item
     const deletion = await db.result(
       "DELETE FROM cart_items WHERE id = $1 AND cart_id = $2",
-      ciID,
-      checkCart.cart_id,
+      [ciID, checkCart.cart_id],
     );
 
     //resource to be deleted does not exists
@@ -253,17 +278,11 @@ router.delete(
     //this is more about context
     //tells the client the outcome has been acheived
     //returning 204 treats an already satisfied deletion request as successful
-    res.status(204).send();
+    return res.status(204).send();
   },
 );
 
-//cart checkout, index into orders database
-//check price changes
-//final price establish during order creation, the price paid here is where the customer is willing to pay
-//change the product stock here
-//as this is order establishement
-//provide total cost of all items
-// create order and order establishement
+//order establishement
 router.post(
   "/orders",
   JWTAuth,
@@ -272,119 +291,121 @@ router.post(
   async (req, res) => {
     const userid = req.auth.userID;
     //enforce shipping method values in databse as well what is allowed
-    const shippingMethod = req.body.shipping; //require validation
+    const shipping = req.body.shipping; //require validation
 
     //check if user has a cart
-    const checkCart = db.oneOrNone(
+    const checkCart = await db.oneOrNone(
       "SELECT cart_id FROM cart WHERE user_id = $1",
-      userid,
+      [userid],
     );
-    if (checkCart === null) {
-      res.status(404).json({
+    if (!checkCart) {
+      return res.status(404).json({
         error: "Cart not found",
       });
     }
-
-    //SELECT items from cart, cart items and product
-    //ready for inserting the cart items into the order items
-    //p.isactive get priceing from active products
-    //the price is the current order time south of truth
-    //as the order is about to be established
-    //is distinct from cmparasion function
-
-    const orderItems = await db.any(
-      `SELECT products.price AS pPrice, 
-    cart_items.price AS ciPrice,
-    cart_items.cart_id AS cicID,
-    cart_items.quantity AS ciQuant,
-    cart_items.description AS ciDesc,
-    cart_items.product_id AS ciPid
-    ciPrice IS DISTINCT FROM pPrice AS priceChange
-    quantity * pPrice AS linesubtotal
-    SUM(ciQuant * pPrice) OVER() AS orderTotal
-    FROM cart_items AS ci 
-    JOIN products AS p ON p.product_id = ci.product_id
-    JOIN cart AS c ON c.cart_id = ci.cart_id
-    WHERE c.user_id = $1 AND p.is_active = TRUE`,
-      userid,
-    );
-
-    //user has no cart items
-    if (orderItems.length === 0) {
-      return res.status(404).json({
-        error: "Cart items not found",
-      });
-    }
-
-    //returns true immediatelt after a first true is return
-    // if it finds an element that satifies the conditoin else false
-    const hasPriceChanged = orderItems.some((items) => {
-      return items.priceChange;
-    });
-
-    //if there are price changes
-    //customer need to confirm those changes
-    //custom confirms the price from front end, customer must send another http requests to confirm the changes
-    //When the clinet confirms, proceed
-    //If there is no change then proceed with calculating the total
-    //If there is change then send a http response to user
-    //Prevents the customer from completing a purchase under terms they haven't explicitly accepted
-    //This is a customer purchasing decision, customer need to acknowledge the new price before pYMENT
-    //dynamic pricing
-    //two prices no longer match
-    if (hasPriceChanged) {
-      //return 409 as the estimated price in the
-      // cart conflict with the current checkout price
-      //conflict with the current state of a resource
-      //The client made a valid request using iformaiton that has become outdated
-      return res.status(409).json({
-        error: "Price changed",
-        message: "Price has changed for several products, please review",
-        items: orderItems.map((items) => ({
-          //the prices of products which are changed
-          product_id: items.pID,
-          quantity: items.quantity,
-          cartPrice: items.ciPricem,
-          currentPrice: items.pPrice,
-          linesubtotal: items.linesubtotal,
-          //price change Boolean true or false
-          priceChanged: items.priceChange,
-        })),
-        proposedsubTotal: orderItems[0].orderTotal, //new updated total
-      });
-    }
-
-    //takke a shipping method from use
-    let shipping_cost;
-
-    if (shippingMethod === "standard") {
-      shipping_cost = 5; //standard price
-    }
-    shipping_cost = 10; //express
-
-    //final price including shipping
-    //the price here is already accepted by the customer
-    //paying the existing or new price
-    //now adding the shipping cost as well
-    const finalPrice = orderItems[0].orderTotal + shipping_cost;
 
     //using trsnasaction
     //autoatic commits when suceed, if rehects it.
     // will rollback when an error is thrown
     //need to set isolation level as well, concurrency
     //either succed or failed together
-    //using transaction to maintain data consistency
-
+    //using transactions to maintain data consistency
     const orderCreation = await db.tx(async (t) => {
+      //SELECT items from cart, cart items and product
+      //ready for inserting the cart items into the order items
+      //p.isactive get priceing from active products
+      //the price is the current order time south of truth
+      //as the order is about to be established
+      //is distinct from cmparasion function
+      //get cart items
+      //locks the selected product rows to avoid making changes from the admin midway,
+      //awaits unti transaction finishes then change
+      //The conflicitng row locks remain held throughout checkout until commit or rollback,
+      // locked until commit or rollback
+      //so row lock across entire transaction to protect from other concurrent transactions
+      //acquiring row level rock when reading records when this starts
+      //The lock protects the database state, not the accuracy of values stored in memory
+      const orderItems = await t.any(
+        `SELECT 
+        products.price AS "pPrice", 
+        cart_items.price AS "ciPrice",
+        cart_items.cart_id AS "cicID",
+        cart_items.quantity AS "ciQuant",
+        cart_items.description AS "ciDesc",
+        cart_items.product_id AS "ciPid",
+        cart_items.price IS DISTINCT FROM products.price AS "priceChange",
+        cart_items.quantity * cart_items.price AS "lineSubtotal",
+        SUM(cart_items.quantity * cart_items.price) OVER() AS "orderTotal"
+      FROM cart_items AS ci 
+      JOIN products AS p ON p.product_id = ci.product_id
+      JOIN cart AS c ON c.cart_id = ci.cart_id
+      WHERE c.user_id = $1 AND p.is_active = TRUE
+      FOR UPDATE OF products`,
+        [userid],
+      );
+
+      //user has no cart items
+      if (orderItems.length === 0) {
+        throw new Error("Cart items not found");
+      }
+
+      //validate price after acquiring lock
+      const hasPriceChanged = orderItems.some((items) => {
+        return items.priceChange;
+      });
+
+      //return 409 as the estimated price in the
+      //cart conflict with the current checkout price
+      //conflict with the current state of a resource
+      //The client made a valid request using iformaiton that has become outdated
+      //this checks whether the price has change when creating the order , like the product price changes previously
+      if (hasPriceChanged) {
+        //throw an conflic error with details
+        throw new Error("Price Changed", {
+          cause: {
+            message: "Changes in price",
+            items: orderItems.map((items) => ({
+              product_id: items.ciPid,
+              quantity: items.ciQuant,
+              cartPrice: items.ciPrice,
+              linesubtotal: items.lineSubtotal,
+              priceChanged: items.priceChange,
+            })),
+            proposedSubtotal: orderItems[0].orderTotal,
+          },
+        });
+      }
+
+      //takke a shipping method from use
+      let shipping_cost;
+
+      if (shipping === "standard") {
+        shipping_cost = 5; //standard price
+      }
+      shipping_cost = 10; //express
+
+      //subtotal of all items and shipping cost
+      //final cost
+      //the input depend on the retrieved and validated database state
+      //the order total is prommoted to NUMERIC type in postgres
+      //the total is serialized as a string to avoid losing precision
+      //A value's type inside the database does not necessarily correspond to its type inside the js runtime
+      const orderTotal = new Decimal(orderItems[0].orderTotal);
+      //maintain precision
+      const finalPrice = orderTotal.plus(shipping_cost);
+
       //transaction context object
       //created order for user
       //this will raise Queryresult error if fail and rollback
+      const status = "pending";
+      //need to quote order as it s a reserved word else throw syntax error
+      //order creation
       const orderResult = await t.one(
         `INSERT INTO 
-       order (user_id, total,shipping,status)
-       VALUES($1, $2, $3, $4)
-      RETURNING order_id,user_id, total,shipping, status, created_at`,
-        [userid, finalPrice, shippingMethod, "pending"],
+         "order" (user_id, total,shipping,status)
+         VALUES($1, $2, $3, $4)
+         RETURNING order_id,user_id, total,shipping, status, created_at`,
+        [userid, finalPrice, shipping, status],
       );
 
       //rows to be inserted into order items
@@ -393,7 +414,7 @@ router.post(
       const finalOrder = orderItems.map((items) => ({
         description: items.ciDesc,
         order_id: orderResult.order_id, //order id to be insertef into order items
-        price: items.pPrice, //line item price
+        price: items.pPrice, //i am inserting
         quantity: items.ciQuant, //quantity wanted
         product_id: items.ciPid, // product item id
       }));
@@ -409,32 +430,65 @@ router.post(
       // use order and order items as it is a confirmed order
       //our decision to deduct stock quanity should be based on this
       //order_id and product_id set unique make sure no duplicates at db level
+      //JOIN based on the corresponding foreign key
+      //identify the recently created oreder with the recently created order id from the order table,
+      // a more focused identifier rather tha a user scope update
+      //if identifying the order using the user id, it is possible to identigy multiple ordeers when the intention
+      //is to focus on one
+      //the order id is a primmary key that uniquely identify the order within a table
       const updatedProducts = await t.any(
-        `UPDATE products as p SET stock_quantity = p.stock_quantity - oi.quantity
+        `UPDATE products as p 
+       SET p.stock_quantity = p.stock_quantity - oi.quantity
        FROM order_items AS oi 
-       JOIN order as o ON o.order_id = oi.id
-       WHERE o.user_id = $1
-       AND p.id = oi.product_id
+       JOIN order as o ON o.order_id = oi.order_id
+       WHERE o.order_id = $1
+       AND p.product_id = oi.product_id
        AND p.is_active = TRUE
        AND p.stock_quantity >= oi.quantity
-       RETURNING p.id AS pid , p.stock_quantity AS stock`,
-        userid,
+       RETURNING p.product_id AS pid ,
+       p.stock_quantity AS stock`,
+        [orderResult.order_id],
       );
 
-      //user order not found
+      //should throw an error in here and rollback instead of returning a http response which lead to inconsistent business state
+      //if the user order is not found, throw an error not return http status codes
+      //the transaction manager does not understand the semmantics of HTTP status codes
+      //when returning any value the promise outcoe is resolved, res.status is an ordinary method caslled on the response object
+      //it does not throw, so from the transaction manager view this is a callback that returned successfully which means COMMIT
+      //Inside the transacton, signal failure by throwing
+      //translate errors between layers
+      //return singals normal completion
+      //Another exception is returning an error object fufills the callback promise with that object as its value
       if (updatedProducts.length === 0) {
-        return res.status(404).json({
-          error: "User cart not found",
-        });
+        throw new Error("Order not found or No rows were updated");
       }
 
       //if not all products are completely updated
       //Check the length of the updated items against the items that the user ordered
       //considering we just inserted the items intot the order items table
-      //If this error is thrown, then rollback
       //just checking the length not using the returning values
+      //the products updated are the same as the product ordered
+      //rollback when this error is thrown
       if (updatedProducts.length !== odrItems.length) {
         throw new Error("Some products are not updated");
+      }
+
+      //clear user cart items
+      //one user has only one cart id
+      const clearCart = await t.result(
+        "DELETE FROM cart_items WHERE cart_id = $1",
+        [orderItems[0].ciCID],
+      );
+
+      //no deletion performed
+      //rollback
+      //changes are reversed
+      //also if checkout is abandoned in this process then rollback
+      //the insertions into the tables are also reversed
+      if (clearCart.rowCount === 0) {
+        throw new Error("Cart not found", {
+          rowsDeleted: clearCart.rowCount, //this will be 0
+        });
       }
 
       //return a response order confirmation
@@ -469,7 +523,7 @@ router.post(
 
     //return http response after the transaction has commmited not inside
     //if returning inside and inventory update fails , client will see 201, that will be incorrect
-    //confirm order creation
+    //Order created
     return res.status(201).json({
       orderCreation,
     });
@@ -482,36 +536,28 @@ router.post(
 router.get("/orders", JWTAuth, async (req, res) => {
   const userid = req.auth.userID;
 
-  //check if user has this order
-  const checkOrder = db.oneOrNone(
-    "SELECT order_id FROM order WHERE user_id = $1",
-    userid,
-  );
-
-  if (!checkOrder) {
-    return res.status(404).json({
-      error: "Order not found",
-    });
-  }
-  //get user order details
+  //get all use order items and details
   //return an array of roles
+  //list out all the order user got
+  //ensure the row are specified
   const orders = await db.any(
     `SELECT 
-    o.order_id AS oID, 
-    o.total AS oTotal, 
-    o.shipping AS oShipping,
-    o.status AS oStatus,
-    oi.id AS oiID,
-    oi.description AS oiDesc, 
-    oi.price AS oiPrice,
-    oi.quantity AS oiQuant,
-    oi.pID AS oiPid
-    oi.price * oi.quantity AS oilineSubtotal
-    FROM order AS o
+    o.order_id AS "oID", 
+    o.total AS "oTotal", 
+    o.shipping AS "oShipping",
+    o.status AS "oStatus",
+    oi.id AS "oiID",
+    oi.description AS "oiDesc", 
+    oi.price AS "oiPrice",
+    oi.quantity AS "oiQuant",
+    oi.product_id AS "oiPid",
+    oi.price * oi.quantity AS "lineSubtotal"
+    FROM "order" AS o
     JOIN order_items AS oi ON o.order_id = oi.order_id
-    WHERE o.user_id = $1 
+    WHERE o.user_id = $1
+    ORDER BY o.order_id, oi.id 
     `,
-    userid,
+    [userid],
   );
 
   //now rows returned, order items not found
@@ -521,20 +567,9 @@ router.get("/orders", JWTAuth, async (req, res) => {
     });
   }
 
-  const results = {
-    orderID: orders[0].oID,
-    total: orders[0].oTotal,
-    shipping: orders[0].oShipping,
-    status: orders[0].oStatus,
-    items: orders.map((order) => ({
-      orderItemiD: order.oiID,
-      description: order.oiDesc,
-      unitPrice: order.oiPrice,
-      quantity: order.oiQuant,
-      productID: order.oiPid,
-      lineSubtotal: order.oilineSubtotal,
-    })),
-  };
+  //one user can have many orders, one userid --> many  order id
+  //one user has many orders
+  const results = groupOrders(orders);
 
   res.status(200).json({
     results,
@@ -542,41 +577,46 @@ router.get("/orders", JWTAuth, async (req, res) => {
 });
 
 //get a specific item
+//GET ONE SPECIFIC ORDER OF A USER
 router.get("/orders/:id", JWTAuth, async (req, res) => {
-  const itemID = req.params.id;
+  const singleOrderid = req.params.id;
   const userid = req.auth.userID;
 
-  //check if user has this order
+  //check if user has order
   const checkOrder = db.oneOrNone(
-    "SELECT order_id FROM order WHERE user_id = $1",
-    userid,
+    "SELECT order_id FROM order WHERE user_id = $1 AND order_id = $2",
+    [userid, singleOrderid],
   );
+
   //if no order
   if (!checkOrder) {
     return res.status(404).json({
-      error: "Order not found",
+      error: "Error not found",
     });
   }
 
-  //select itemm by the item id and the order id from the check
-  const specificItem = db.oneOrNone(
-    "SELECT id, description, price, quantity, product_id FROM order_items WHERE id = $1 AND order_id = $2",
-    [itemID, checkOrder.order_id],
+  //show the order items only from that requested order
+  const orderItems = db.any(
+    `SELECT id, description, price, quantity, product_id
+     FROM order_items
+     JOIN order_items.order_id = order.order_id
+     WHERE order.order_id = $1`,
+    [checkOrder.order_id],
   );
 
-  //order exits but requested order item not found
-  if (!specificItem) {
-    return res.status(404).json({
-      error: "Item not found",
+  if (orderItems.length === 0) {
+    res.status(404).send({
+      error: "Order items not found",
     });
   }
 
   return res.status(200).json({
-    odrItemid: specificItem.id,
-    productID: specificItem.product_id,
-    name: specificItem.description,
-    price: specificItem.price,
-    quantity: specificItem.quantity,
+    orderID: checkOrder.order_id,
+    odrItemid: orderItems.id,
+    productID: orderItems.product_id,
+    name: orderItems.description,
+    price: orderItems.price,
+    quantity: orderItems.quantity,
   });
 });
 
@@ -588,17 +628,17 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
 
   //retrieve user associated order and order items
   const userOrders = await db.any(
-    `SELECT oi.description AS oiDesc,
-     oi.price AS oiPrice, 
-     oi.quantity AS oiQuant,
-     oi.product_id AS oiPid ,
-     oi.created_at AS oiCreatedat, 
-     o.order_id AS oOrderid,
-     o.total AS oTotal
+    `SELECT oi.description AS "oiDesc",
+     oi.price AS "oiPrice", 
+     oi.quantity AS "oiQuant",
+     oi.product_id AS "oiPid",
+     oi.created_at AS "oiCreatedat", 
+     o.order_id AS "oOrderid",
+     o.total AS "oTotal"
     FROM order_items AS oi 
     JOIN order AS o  ON o.order_id = oi.id
     WHERE o.user_id = $1`,
-    userid,
+    [userid],
   );
 
   //if no order
@@ -611,38 +651,42 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //insert a payment record into the payments table first
   //intiated a payment attempt
   //this will reject with query result error if any error
-  const payment = db.one(
+  const status = "initiated";
+  const payment = await db.one(
     "INSERT INTO PAYMENTS (order_id, user_id, status,total) VALUES($1,$2,$3,$4) RETURNING id, order_id",
-    [userOrders.oOrderid, userid, "initiated", userOrders.oTotal],
+    [userOrders.oOrderid, userid, status, userOrders.oTotal],
   );
 
   // map it to stripe api defined schema
   //maybe add adjustable quantity during checkout ltr
+  //the line items represents the individual products or services being purchased with that session
   const lineItems = userOrders.map((items) => ({
     price_data: {
-      currency: "usd",
-      unit_amount: items.oiPrice, //price per product
-      product: items.oiPid, //product id
+      currency: "USD",
+      unit_amount: items.oiPrice, //this must be a non negative integer
+      product: items.oiPid, //items product id from db
       product_data: {
-        name: items.oiDesc, //productt name
+        name: items.oiDesc, //the product name
       },
-    },
-    quantity: items.oiQuant, //quantity requested from client
-    metadata: {
-      payment_id: payment.id, //payment id to identify; payment
-      order_id: payment.order_id, // order id to  identigy order
-      createdAt: items.oiCreatedat, //item creation date
+      //property of each individual item
+      quantity: items.oiQuant,
     },
   }));
 
   //Create stripe checkout session
   //session instance
+  //the paramter requred to create the checout session and request options
   const session = await stripe.checkout.sessions.create(
     {
       //items that the user bought, need to index db
       mode: "payment", //one time payments
       client_reference_id: payment.order_id, //order id to reference the checkout session
       line_items: lineItems,
+      //session metadata
+      metadata: {
+        payment_id: payment.id, //payment id to identify; payment
+        order_id: payment.order_id, // order id to  identigy order
+      },
 
       //if payment success, this page will be returned to user
       success_url: `https://${process.env.HOST}/success.html`,
@@ -650,11 +694,11 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
       cancel_url: `https://${process.env.HOST}/cancel.html`,
     },
     {
-      //if the first request failed
-      //the API re executes with the same key and returns a new response
+      //if the first request failed, the API re executes with the same key and returns a new response
+      //Stripe can prevent duplicate checout sessions from being created, but only if it is using the same idempotency ey
       //same key -> idempotent
       //same key + same requests parameters = same operation
-      idempotencyKey: randomUUID,
+      idempotencyKey: uuidv4(), //this will be sent as an HTTP header
     },
   );
 
@@ -662,8 +706,12 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //also store the sessio id string in the payments table to associate with stripe, unique identifier
   //the session is stored after the checkout session is created
   await db.none(
-    "UPDATE payments SET status = $1, stripe_session_id = $2 WHERE user_id = $3 AND order_id = $4",
-    ["pending", session.id, userid, userOrders.oOrderid],
+    `UPDATE payments 
+     SET status = $1, 
+     stripe_session_id = $2 
+     WHERE user_id = $3 
+     AND order_id = $4`,
+    ["pending", session.id, userid, session.metadata.order_id],
   );
 
   //redirect the customer to stripe checkout page
@@ -712,6 +760,7 @@ router.post(
       console.log(`Order id: ${session.client_reference_id}`);
 
       //if paid fufill customer order
+      //clear the cart as checkout sicceeds
       if (session.payment_status === "paid") {
         //identify the associated checkout session
         console.log("Payment confirmed for:", session.id);
@@ -726,17 +775,19 @@ router.post(
           //session id is the checkout session object id
           //exactly identify which payment
           //rejects with Queryresults error and rollback
+          const paymentStatus = "paid";
           await t.none(
-            "UPDATE PAYMENTS SET status = 'paid' WHERE stripe_session_id = $1 AND id = $2",
-            [session.id, session.metadata.payment_id],
+            "UPDATE PAYMENTS SET status = $1 WHERE stripe_session_id = $2 AND id = $3",
+            [paymentStatus, session.id, session.metadata.payment_id],
           );
 
           //update order status, identify order by userid
           //will reject with query results error and rollback
+          const orderStatus = "fufilled";
           await t.none(
-            "UPDATE order SET status = 'fufilled' WHERE order_id = $1",
+            "UPDATE order SET status = $1 WHERE order_id = $2",
             //this references the associated order
-            [session.client_reference_id],
+            [orderStatus, session.client_reference_id],
           );
         });
       }

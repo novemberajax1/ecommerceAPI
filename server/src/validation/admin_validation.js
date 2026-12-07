@@ -11,7 +11,7 @@ const adminProductValidate = [
     .trim()
     .notEmpty()
     .withMessage("Price is required")
-    .isNumeric()
+    .isFloat({ min: 0 })
     .withMessage("Invalid price"),
   body("stk_quantity")
     .trim()
@@ -27,12 +27,14 @@ const allowedFields = ["price", "stock_quantity ", "is_active"];
 const requiredUpdateField = body()
   .isObject()
   .custom((value) => {
+    //some to check whether at least one array element meets a condition it returns true as soon as possible
+
     return allowedFields.some((field) => {
-      //returns true immediately of one is true,
-      //if at least one value is provided
-      // and stops iterating thorugh the array
-      //at least one is true
-      Object.hasOwn(value, field); //check whether each property has a value
+      //this returns true if the specified prperty is a direct property of the oobject
+      //you need to return the values if not undefined will be return which invalidates .some
+      //every response is false even when the body contains a valid field
+      //false result will reject exactly the requests
+      return Object.hasOwn(value, field); //check whether each property has a value
     });
   })
   .withMessage("At least one product fiels must be provided");
@@ -52,14 +54,14 @@ const adminUpdateProductValidate = [
     .trim()
     .notEmpty()
     .withMessage("Price is required")
-    .isNumeric()
+    .isFloat({ min: 0 })
     .withMessage("Invalid price"),
   body("quantity")
     .optional()
     .trim()
     .notEmpty()
     .withMessage("Quantity is required")
-    .isInt({ min: 0 })
+    .isInt({ min: 1 })
     .withMessage("Invalid quantity"),
   body("is_active") //handles null so cannot set null, as not boolean
     .optional()
@@ -81,7 +83,7 @@ function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
-    res.status(400).send({
+    return res.status(400).send({
       error: error.array(),
     });
   }

@@ -7,7 +7,7 @@ import {
   adminDeleteProductValidate,
   inputErrhandle,
 } from "../validation/admin_validation";
-import db from "../database/postgres";
+import db from "../src/database/postgres.js";
 
 const router = Router();
 
@@ -27,11 +27,12 @@ router.post(
   async (req, res) => {
     //error handling of input validtion
     //extract
-    const { desc, price, stk_quantity } = req.body;
+    //the body key has to be consistent with the name of the validation
+    const { description, price, stk_quantity } = req.body;
 
     //build an obj
     const productDetails = {
-      pDesc: desc,
+      pDesc: description,
       pPrice: price,
       pQuantity: stk_quantity,
     };
@@ -79,24 +80,21 @@ router.patch(
     //which is checked within COALESCE and if null using existing value
     //these values are allowed to be undefined, setting optional using expess validator
     //if value not provided, opitional skips validation
-    const { price, quantity, isActive } = req.body;
+    const { price, quantity, is_active } = req.body;
 
     const productUpdate = {
       pPrice: price,
       pQuantity: quantity,
-      availability: isActive,
+      availability: is_active,
     };
 
     //there should be changes to quantity and price, like should i add
-    //or just overwrite the value like this
-    //for now just reassignment
     //the stock will update if a there is a user order, or cancell incremetn and decrement
     //admin has the privilage to upate product availability as well, activate and deactivate a product
     //is active is optional in this case, as the admin can update other fields
     //use coalesce for making columns to be updated optional, if null use existinf value
     //so if the admin did not supply a value as it is optional
     //the existing value in the db will be used if it is null
-    //if first value not null,  use the new , else NULL, use existinf value
     //even if one of the value were not passed to the update columsn, still need to include
     //as it would confuse the formatting,
     //passing only three elements would leave $4 without a matchiing parameter and cause a formatting error
@@ -119,7 +117,7 @@ router.patch(
     );
 
     //product cannot be found
-    if (updated === null) {
+    if (!updated) {
       return res.status(404).send({
         error: "Product not found",
       });
@@ -151,8 +149,9 @@ router.delete(
     //delete operation
     //enforece delete constraint  as cart items and order items are referencing it
     //cause if one product is deleted then the rrference is gone
+    //soft deletion
     const deleted = await db.result(
-      "UPDATE products SET is_active = FALSE WHERE id = $1",
+      "UPDATE products SET is_active = FALSE WHERE product_id = $1",
       id,
     );
 

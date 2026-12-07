@@ -13,7 +13,12 @@ const productSearch = [
   //isInt work for both string and number typee
   //accepts valid integer strings but not "abc" strings
   //more flexibility
-  query("page").optional().trim().isInt().withMessage("Invalid page").toInt(),
+  query("page")
+    .optional()
+    .trim()
+    .isInt({ min: 1 }) //start fromm page 1, no negative values
+    .withMessage("Invalid page")
+    .toInt(), //32 bit integer
   //declare optional, string to int
   query("limit")
     .optional()
@@ -38,7 +43,7 @@ function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
-    res.status(400).send({
+    return res.status(400).send({
       error: error.array(),
     });
   }

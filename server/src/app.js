@@ -18,7 +18,7 @@ app.use(
       tokens.method(req, res),
       tokens.url(req, res),
       tokens.status(req, res),
-      tokens.res(re, re, "content-length"),
+      tokens.res(req, res, "content-length"),
       "_",
       tokens["response-time"](req, res),
       "ms",
@@ -32,6 +32,7 @@ app.use(helmet());
 app.use(responseTime());
 
 //stripe webhook router
+//mount the webhooke before the JSON parser 
 //remain raw bytes
 //when the webhook handler sends a response without calling next the requests does not proceed to global JSON parse
 //For oridinary API requests, the webhoook routes does ont match, so express continues through the middleware stack until it reaches express.json()
@@ -46,7 +47,7 @@ app.use(express.json());
 //auth routes
 app.use("auth", authRouter);
 //product routes
-app.use("product", productRouter);
+app.use("products", productRouter);
 //admin routes
 app.use("admin", adminRouter);
 //users routes

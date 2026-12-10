@@ -61,15 +61,12 @@ const adminUpdateProductValidate = [
     .trim()
     .notEmpty()
     .withMessage("Quantity is required")
-    .isInt({ min: 1 })
+    .isInt({ min: 0 }) //0 is allowed in inventory state
     .withMessage("Invalid quantity"),
   body("is_active") //handles null so cannot set null, as not boolean
     .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("Product status is required")
-    .isBoolean({ strict: true }) //strictly enforce boolean true or false not string
-    .withMessage("Invalid product status"),
+    .custom((value) => typeof value === "boolean")
+    .withMessage("is_active must be a boolean"),
 ];
 
 const adminDeleteProductValidate = [

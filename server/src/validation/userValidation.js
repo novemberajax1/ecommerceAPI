@@ -43,7 +43,7 @@ const checkShipping = [
     .isString() //check string
     .withMessage("Invalid shipping")
     .toLowerCase() //normalize
-    .isIn("standard", "express")
+    .isIn(["standard", "express"])
     .withMessage("Invalid shopping method"),
 ];
 

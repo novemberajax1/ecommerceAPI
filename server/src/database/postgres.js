@@ -33,7 +33,8 @@ export function insertOrderitems(items) {
   //query
   return (
     pgp.helpers.insert(items, orderItemColumns) +
-    `RETURNING id, description,price,created_at,quantity,product_id`
+    "RETURNING id, description,price," +
+    "created_at, quantity, product_id"
   );
 }
 

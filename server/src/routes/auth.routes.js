@@ -5,10 +5,14 @@ import {
   inputErrhandle,
 } from "../validation/authValidation.js";
 import argon2 from "argon2";
+import { randomBytes } from "node:crypto";
 import db from "../database/postgres.js";
 import jwt from "jsonwebtoken";
 
 const router = Router();
+
+const DUMMY_HASH = await argon2.hash(randomBytes(32).toString("hex"));
+
 //use seed scrupt to inject admin data to table before everythig
 
 //authN
@@ -35,7 +39,10 @@ router.post(
     //ON CONFLICT DO NOTIHING skips inserting a row when there is a conflcit, return 0 rows
     //explicitly alter the behavior of the db
     const result = await db.oneOrNone(
-      "INSERT INTO users(email,password_hash) VALUES($1,$2,$3) ON CONFLICT (email) DO NOTHING RETURNING id",
+      `INSERT INTO users(email,password_hash)
+       VALUES($1,$2,$3)
+       ON CONFLICT (email) DO NOTHING 
+       RETURNING id`,
       [userDetails.uEmail, userDetails.uPhash],
     );
 
@@ -72,7 +79,9 @@ router.post("/login", credientialLogin, inputErrhandle, async (req, res) => {
 
   //compare the stored hash to the inputted pasword
   const results = await db.oneOrNone(
-    "SELECT id, password_hash from users WHERE email = $1",
+    `SELECT id, password_hash
+    FROM users 
+    WHERE email = $1`,
     email,
   );
 
@@ -83,8 +92,12 @@ router.post("/login", credientialLogin, inputErrhandle, async (req, res) => {
     });
   }
 
+  //dummy hash to prevent timing attacks
+  //if user or not exists, there is still a hash
+  const hash = results.password_hash ?? DUMMY_HASH;
+
   //password vertificaiton
-  const verified = await argon2.verify(results.password_hash, password);
+  const verified = await argon2.verify(hash, password);
 
   //also verify the password hash even the user is not found
   if (!verified) {

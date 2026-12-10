@@ -5,7 +5,7 @@ import {
   inputErrhandle,
 } from "../validation/authValidation.js";
 import argon2 from "argon2";
-import db from "../src/database/postgres.js";
+import db from "../database/postgres.js";
 import jwt from "jsonwebtoken";
 
 const router = Router();

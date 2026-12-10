@@ -4,7 +4,7 @@ import {
   productSpecific,
   inputErrhandle,
 } from "../validation/searchValidation.js";
-import db from "../src/database/postgres.js";
+import db from "../database/postgres.js";
 
 const router = Router();
 //these routes are public anyone can access it

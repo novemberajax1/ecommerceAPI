@@ -1,10 +1,10 @@
 import { Router } from "express";
 import JWTAuth from "../middleware/jwtmiddleware.js";
 //importing default and named exports from js file
-import db, { insertOrderitems } from "../src/database/postgres.js";
-import { v4 as uuidv4 } from "uuid";
+import db, { insertOrderitems } from "../database/postgres.js";
+import { v4 as uuidv4, validate as uuidValidate } from "uuid";
 import { groupOrders } from "../../../helpers/groupOrder.js";
-import Decimal from "decimal.js";
+import Decimal from "decimal";
 import Stripe from "stripe";
 import {
   addCartItems,
@@ -12,8 +12,6 @@ import {
   checkShipping,
   inputErrhandle,
 } from "../validation/userValidation.js";
-import express from "express";
-import { check } from "express-validator";
 
 const router = Router();
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
@@ -622,9 +620,37 @@ router.get("/orders/:id", JWTAuth, async (req, res) => {
 
 //intiate payment, index into payment table
 //create a strip checkout session
+//idempotency is implemented in here to prevent the client for sending the same
+//  payment attempts and stripe to create two same checkout session
+//The client generated idempotency key is associated witht the payment attempt, which is stored in the payments table
+//When the client intiate the payment attempt, it sends its key, then it is persisted in the database
+//Then, the stripe key is derived for the client associated payment attempt  ``checkout-payment-${payment.id}``, session created
+//Then if my backend never received a response from stripe, we do not know whether the operation has succeeded
+//So the client retries the payment attempt, the backend finds the existing payment attempt instead of inserting another payment record
+//Then retries Stripe using the original stripe idempotency key
+
 router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //use userid to identigy order
   const userid = req.auth.userID;
+  //retrieve the client idempotency key from the client
+  //include this in the req body when sending a checkout session request
+  //The client idempotency key is for preventing client duplicate attempts
+  //if the requests time out, the client must send the same key rather than generate another one
+  const idempotenceyKey = req.get("Idempotency-Key");
+
+  // check empty
+  if (!idempotenceyKey) {
+    return res.status(400).send({
+      error: "Key required",
+    });
+  }
+
+  //checK valid uuid
+  if (!uuidValidate(idempotenceyKey)) {
+    return res.status(400).send({
+      error: "Invalid Key",
+    });
+  }
 
   //retrieve user associated order and order items
   const userOrders = await db.any(
@@ -651,11 +677,32 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //insert a payment record into the payments table first
   //intiated a payment attempt
   //this will reject with query result error if any error
+  //also insert the client generated idempotency key
+  //persist the client key into the record
   const status = "initiated";
-  const payment = await db.one(
-    "INSERT INTO PAYMENTS (order_id, user_id, status,total) VALUES($1,$2,$3,$4) RETURNING id, order_id",
-    [userOrders.oOrderid, userid, status, userOrders.oTotal],
+  //The payment record must be recorded in the db before initiating the external stripe operation
+  //skips insertion if conflict duplicate
+  let payment = await db.oneOrNone(
+    `INSERT INTO PAYMENTS (order_id, user_id, status,total,idempotency_key) 
+    VALUES($1,$2,$3,$4) 
+    ON CONFLICT DO NOTHING 
+    RETURNING id, order_id`,
+    [userOrders.oOrderid, userid, status, userOrders.oTotal, idempotenceyKey],
   );
+
+  //if no rows inserted
+  if (!payment) {
+    //we use the existing record
+    payment = await db.one(
+      `SELECT * FROM payments
+      WHERE user_id = $1
+      AND client_idempotency_key = $2`,
+      [userid, idempotenceyKey],
+    );
+  }
+
+  //stripe idempotency key
+  const stripeKey = `checkout-payment-${payment.id}`;
 
   // map it to stripe api defined schema
   //maybe add adjustable quantity during checkout ltr
@@ -698,7 +745,9 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
       //Stripe can prevent duplicate checout sessions from being created, but only if it is using the same idempotency ey
       //same key -> idempotent
       //same key + same requests parameters = same operation
-      idempotencyKey: uuidv4(), //this will be sent as an HTTP header
+      //derive the key from the payment id to identify the payment
+      //so every retry payment atttempt will use the same stripe key and req parameters
+      idempotencyKey: stripeKey,
     },
   );
 
@@ -719,84 +768,6 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   res.redirect(303, session.url);
 });
 
-//user exprss webhook to verify payment
-//Stripe initiates an HTTP request to my backend when an event occurs, it disregards what happens to the user browser
-//The webhook does not require the browser to remain open or visit the succes page
-//the browser redirect helps the customer understand what happened
-//the webhook helps my backend maintain a trustworthy record independently of the browser
-router.post(
-  "/webhooks/stripe",
-  //parses incoming req with content type of (application/json) into a buffer
-  express.raw({ type: "application/json" }),
-  async (req, res) => {
-    //read the even notification
-    let notification;
-
-    //get signature sent by stripe
-    const signature = req.header["stripe-signature"];
-
-    //verify signatre and parse notification
-    //converts the HTTP payload into a notification object
-    //event verification from stripe
-    notification = stripe.parseEventNotification(
-      req.body,
-      signature,
-      //the secret to sign the webhook
-      endpointsec,
-    );
-
-    //check the event type
-    //if check out session completed
-    if ((notification.type = "v1.checkout.session.completed")) {
-      //fetch the object to see what change inside the object
-      //contain basic infomation about what happened
-
-      const session = await notification.fetchRelatedObject(); //retrieve the checkout session object, show what changes
-      //show checkout session associated info
-      console.log(`Session id: ${session.id}`);
-      //either paid, unpaid, or no payment rewuired
-      console.log(`Payment status: ${session.payment_status}`);
-      //setted when creating the checkout session
-      console.log(`Order id: ${session.client_reference_id}`);
-
-      //if paid fufill customer order
-      //clear the cart as checkout sicceeds
-      if (session.payment_status === "paid") {
-        //identify the associated checkout session
-        console.log("Payment confirmed for:", session.id);
-
-        //perform updates
-        //transaction in updating status in order and payments, so if one fail we roll back changes
-        //Maintain data consistency
-        //if not transacton, one might be paid but the order is still pending
-        //atomicity, commit or rollback together
-        await db.tx(async (t) => {
-          //update the payment status to paid
-          //session id is the checkout session object id
-          //exactly identify which payment
-          //rejects with Queryresults error and rollback
-          const paymentStatus = "paid";
-          await t.none(
-            "UPDATE PAYMENTS SET status = $1 WHERE stripe_session_id = $2 AND id = $3",
-            [paymentStatus, session.id, session.metadata.payment_id],
-          );
-
-          //update order status, identify order by userid
-          //will reject with query results error and rollback
-          const orderStatus = "fufilled";
-          await t.none(
-            "UPDATE order SET status = $1 WHERE order_id = $2",
-            //this references the associated order
-            [orderStatus, session.client_reference_id],
-          );
-        });
-      }
-    }
-
-    //update payment status paid and order status confirmed  based on session id
-    res.sendStatus(200);
-  },
-);
 //only one default export per module
 //when importing in the app file, the name written for a default import is a local binding name chosen,
 //not an export name that mst be matched

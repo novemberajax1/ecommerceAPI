@@ -1,13 +1,13 @@
 import { Router } from "express";
-import requireAdmin from "../middleware/requireAdmin.js";
+import { requireAdmin } from "../middleware/requireAdmin.js";
 import JWTAuth from "../middleware/jwtmiddleware.js";
 import {
   adminProductValidate,
   adminUpdateProductValidate,
   adminDeleteProductValidate,
   inputErrhandle,
-} from "../validation/admin_validation";
-import db from "../src/database/postgres.js";
+} from "../validation/admin_validation.js";
+import db from "../database/postgres.js";
 
 const router = Router();
 

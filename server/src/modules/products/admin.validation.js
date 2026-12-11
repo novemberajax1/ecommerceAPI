@@ -1,4 +1,4 @@
-import { body, param, validationResult } from "express-validator";
+import { body, param } from "express-validator";
 
 // Validate product creation
 const adminProductValidate = [
@@ -73,22 +73,8 @@ const adminDeleteProductValidate = [
   param("id").trim().isInt({ min: 1 }).withMessage("Invalid product ID"),
 ];
 
-// Handle validation errors
-function inputErrhandle(req, res, next) {
-  const error = validationResult(req);
-
-  if (!error.isEmpty()) {
-    return res.status(400).json({
-      error: error.array(),
-    });
-  }
-
-  return next();
-}
-
 export {
   adminProductValidate,
   adminUpdateProductValidate,
   adminDeleteProductValidate,
-  inputErrhandle,
 };

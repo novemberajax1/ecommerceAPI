@@ -5,11 +5,13 @@ import responseTime from "response-time";
 
 import { error_handler } from "./middleware/errhandler.js";
 
-import webhookRouter from "./routes/webhooks.routes.js";
-import authRouter from "./routes/auth.routes.js";
-import productRouter from "./routes/products.routes.js";
-import userRouter from "./routes/users.routes.js";
-import adminRouter from "./routes/admin.routes.js";
+import webhookRouter from "./modules/payments/webhooks.routes.js";
+import authRouter from "./modules/auth/auth.routes.js";
+import productRouter from "./modules/products/products.routes.js";
+import cartRouter from "./modules/cart/cart.routes.js";
+import orderRouter from "./modules/orders/orders.routes.js";
+import paymentRouter from "./modules/payments/payments.routes.js";
+import adminRouter from "./modules/products/admin.routes.js";
 
 const app = express();
 
@@ -47,7 +49,9 @@ app.use(express.json());
 app.use("/auth", authRouter);
 app.use("/products", productRouter);
 app.use("/admin", adminRouter);
-app.use("/users", userRouter);
+app.use("/users", cartRouter);
+app.use("/users", orderRouter);
+app.use("/users", paymentRouter);
 
 // Handle unmatched routes
 app.use((req, res) => {

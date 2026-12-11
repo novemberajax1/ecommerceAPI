@@ -1,4 +1,4 @@
-import db from "../database/postgres.js";
+import db from "../../database/postgres.js";
 
 // Administrator authorization middleware
 export async function requireAdmin(req, res, next) {

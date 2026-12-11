@@ -1,25 +1,6 @@
-import { Router } from "express";
-import {
-  productSearch,
-  productSpecific,
-  inputErrhandle,
-} from "../validation/searchValidation.js";
-import db from "../database/postgres.js";
+import db from "../../database/postgres.js";
 
-const router = Router();
-//these routes are public anyone can access it
-
-//get all products , searching for all products
-//use req.query
-//validate query
-//query kv pairs
-//use LIKE in db , searching for a wide category
-//anyone can access it user and admin, everyone
-//add pagniation later
-//allow as strings check empty and then convery to numbers
-//http://localhost:3000/products/q?
-//add start later
-router.get("/search", productSearch, inputErrhandle, async (req, res) => {
+export async function searchProducts(req, res) {
   //item to search for, query parameter
   //how many page and number of results per page
   //default values are set as page and limit are optional
@@ -83,12 +64,9 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
       returned: result.length,
     },
   });
-});
+}
 
-//this is publicly accessible
-
-//specific
-router.get("/:id", productSpecific, inputErrhandle, async (req, res) => {
+export async function getProduct(req, res) {
   //postgrs can infer the approproate type in the column
   //postgres can apply it automatically in supported contexts
   const productid = req.params.id;
@@ -118,6 +96,4 @@ router.get("/:id", productSpecific, inputErrhandle, async (req, res) => {
     price: findProduct.price,
     stock: findProduct.stock_quantity,
   });
-});
-
-export default router;
+}

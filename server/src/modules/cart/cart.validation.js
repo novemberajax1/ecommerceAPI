@@ -1,4 +1,4 @@
-import { body, param, validationResult } from "express-validator";
+import { body, param } from "express-validator";
 
 // Validate adding cart items
 const addCartItems = [
@@ -41,32 +41,4 @@ const removeItems = [
     .withMessage("Invalid cart item ID"),
 ];
 
-// Validate shipping method
-const checkShipping = [
-  body("shipping")
-    .isString()
-    .withMessage("Shipping must be a string")
-    .bail()
-    .trim()
-    .notEmpty()
-    .withMessage("Shipping is required")
-    .bail()
-    .toLowerCase()
-    .isIn(["standard", "express"])
-    .withMessage("Invalid shipping method"),
-];
-
-// Handle validation errors
-function inputErrhandle(req, res, next) {
-  const error = validationResult(req);
-
-  if (!error.isEmpty()) {
-    return res.status(400).json({
-      error: error.array(),
-    });
-  }
-
-  return next();
-}
-
-export { addCartItems, removeItems, checkShipping, inputErrhandle };
+export { addCartItems, removeItems };

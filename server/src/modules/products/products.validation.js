@@ -1,4 +1,4 @@
-import { query, param, validationResult } from "express-validator";
+import { query, param } from "express-validator";
 
 // Validate product search
 const productSearch = [
@@ -46,17 +46,4 @@ const productSpecific = [
     .withMessage("Invalid product ID"),
 ];
 
-// Handle validation errors
-function inputErrhandle(req, res, next) {
-  const error = validationResult(req);
-
-  if (!error.isEmpty()) {
-    return res.status(400).json({
-      error: error.array(),
-    });
-  }
-
-  return next();
-}
-
-export { productSearch, productSpecific, inputErrhandle };
+export { productSearch, productSpecific, };

@@ -3,9 +3,10 @@ import JWTAuth from "../middleware/jwtmiddleware.js";
 //importing default and named exports from js file
 import db, { insertOrderitems } from "../database/postgres.js";
 import { v4 as uuidv4, validate as uuidValidate } from "uuid";
-import { groupOrders } from "../../../helpers/groupOrder.js";
+import { groupOrders } from "../helpers/groupOrder.js";
+import { getOrderValidation } from "../validation/orderValidation.js";
 import Decimal from "decimal.js";
-import Stripe from "stripe";
+import stripe from "../services/stripe.js";
 import {
   addCartItems,
   removeItems,
@@ -14,12 +15,6 @@ import {
 } from "../validation/userValidation.js";
 
 const router = Router();
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2026-10-28.endive",
-}); //API key for accessing stripe services API
-
-//key for verifying wenhook requests from strip to my backend
-const endpointsec = process.env.STRIPE_WEBHOOK_SECRET;
 
 //get the entire cart and items, everyhting, index 2 tables
 router.get("/carts", JWTAuth, async (req, res) => {
@@ -303,7 +298,9 @@ router.post(
     //need to set isolation level as well, concurrency
     //either succed or failed together
     //using transactions to maintain data consistency
+
     const orderCreation = await db.tx(async (t) => {
+      //lock rows
       const cart = await t.oneOrNone(
         `SELECT cart_id
         FROM cart
@@ -332,6 +329,7 @@ router.post(
       //Lock both product and cart item rows
       //collect product active status
       //Postgres calculate each individual line subtotal and JS aggregates the returned values
+      //conflicting row level modifications must wait until the transaction holding the locks finishes
       const orderItems = await t.any(
         `SELECT 
           p.price AS "pPrice",
@@ -470,7 +468,7 @@ router.post(
       // instead of multiple orders from the user
       const updatedProducts = await t.any(
         `UPDATE products as p 
-       SET p.stock_quantity = 
+       SET stock_quantity = 
             p.stock_quantity - oi.quantity
        FROM order_items AS oi 
        WHERE oi.order_id = $1
@@ -482,34 +480,21 @@ router.post(
         [orderResult.order_id],
       );
 
-      //should throw an error in here and rollback instead of returning a http response which lead to inconsistent business state
-      //if the user order is not found, throw an error not return http status codes
-      //the transaction manager does not understand the semmantics of HTTP status codes
-      //when returning any value the promise outcoe is resolved, res.status is an ordinary method caslled on the response object
-      //it does not throw, so from the transaction manager view this is a callback that returned successfully which means COMMIT
-      //Inside the transacton, signal failure by throwing
-      //translate errors between layers
-      //return singals normal completion
-      //Another exception is returning an error object fufills the callback promise with that object as its value
+      //order not found
       if (updatedProducts.length === 0) {
-        throw new Error("Order not found or No rows were updated");
+        throw new Error("Order not found");
       }
 
-      //if not all products are completely updated
-      //Check the length of the updated items against the items that the user ordered
-      //considering we just inserted the items intot the order items table
-      //just checking the length not using the returning values
-      //the products updated are the same as the product ordered
-      //rollback when this error is thrown
+      //product cold not be updated
       if (updatedProducts.length !== insertedItems.length) {
-        throw new Error("Some products are not updated");
+        throw new Error("Unavailable product or Insufficient stock");
       }
 
       //clear user cart items
       //one user has only one cart id
       const clearCart = await t.result(
         "DELETE FROM cart_items WHERE cart_id = $1",
-        [orderItems[0].ciCID],
+        [cart.cart_id],
       );
 
       //no deletion performed
@@ -521,6 +506,11 @@ router.post(
         throw new Error("Cart not found", {
           rowsDeleted: clearCart.rowCount, //this will be 0
         });
+      }
+
+      //rows to be cleared is not equal to the items selected to be inserted
+      if (clearCart.rowCount !== orderItems.length) {
+        throw new Error("Cart items could not be cleared");
       }
 
       //return a response order confirmation
@@ -538,7 +528,7 @@ router.post(
           Status: orderResult.status,
           createdAt: orderResult.created_at,
           //all the order items
-          items: odrItems.map((items) => ({
+          items: insertedItems.map((items) => ({
             //all the items
             orderItemsid: items.id,
             productID: items.product_id,
@@ -592,64 +582,54 @@ router.get("/orders", JWTAuth, async (req, res) => {
     [userid],
   );
 
-  //now rows returned, order items not found
-  if (orders.length === 0) {
-    return res.status(404).json({
-      error: "Order items not found",
-    });
-  }
-
   //one user can have many orders, one userid --> many  order id
   //one user has many orders
-  const results = groupOrders(orders);
 
-  res.status(200).json({
-    results,
+  return res.status(200).json({
+    results: groupOrders(orders),
   });
 });
 
 //get a specific item
 //GET ONE SPECIFIC ORDER OF A USER
-router.get("/orders/:id", JWTAuth, async (req, res) => {
-  const singleOrderid = req.params.id;
+router.get("/orders/:id", JWTAuth, getOrderValidation, async (req, res) => {
+  const orderID = req.params.id;
   const userid = req.auth.userID;
 
-  //check if user has order
-  const checkOrder = db.oneOrNone(
-    "SELECT order_id FROM order WHERE user_id = $1 AND order_id = $2",
-    [userid, singleOrderid],
+  //get a specific order
+  //with liensubtotal of each item and all total
+  //one order have multiple items
+  const specificOrder = await db.any(
+    `SELECT
+      o.order_id AS "oID",
+      o.total AS "oTotal",
+      o.shipping AS "oShipping",
+      o.status AS "oStatus",
+      oi.id AS "oiID",
+      oi.description AS "oiDesc",
+      oi.price AS "oiPrice",
+      oi.quantity AS "oiQuant",
+      oi.product_id AS "oiPid",
+      oi.price * oi.quantity AS "lineSubtotal"
+    FROM "order" AS o
+    JOIN order_items AS oi
+      ON o.order_id = oi.order_id
+    WHERE o.user_id = $1
+      AND o.order_id = $2
+    ORDER BY oi.id`,
+    [userid, orderID],
   );
 
-  //if no order
-  if (!checkOrder) {
+  if (specificOrder.length === 0) {
     return res.status(404).json({
-      error: "Error not found",
+      error: "Order not found",
     });
   }
 
-  //show the order items only from that requested order
-  const orderItems = db.any(
-    `SELECT id, description, price, quantity, product_id
-     FROM order_items
-     JOIN order_items.order_id = order.order_id
-     WHERE order.order_id = $1`,
-    [checkOrder.order_id],
-  );
+  //structure
+  const order = groupOrders(specificOrder);
 
-  if (orderItems.length === 0) {
-    res.status(404).send({
-      error: "Order items not found",
-    });
-  }
-
-  return res.status(200).json({
-    orderID: checkOrder.order_id,
-    odrItemid: orderItems.id,
-    productID: orderItems.product_id,
-    name: orderItems.description,
-    price: orderItems.price,
-    quantity: orderItems.quantity,
-  });
+  return res.status(200).json(order);
 });
 
 //intiate payment, index into payment table
@@ -666,6 +646,8 @@ router.get("/orders/:id", JWTAuth, async (req, res) => {
 router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //use userid to identigy order
   const userid = req.auth.userID;
+  //retriebve the order ID from client
+  const { orderID } = req.body ?? {};
   //retrieve the client idempotency key from the client
   //include this in the req body when sending a checkout session request
   //The client idempotency key is for preventing client duplicate attempts
@@ -687,18 +669,22 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   }
 
   //retrieve user associated order and order items
+  //Verify the user owns the order
   const userOrders = await db.any(
-    `SELECT oi.description AS "oiDesc",
-     oi.price AS "oiPrice", 
-     oi.quantity AS "oiQuant",
-     oi.product_id AS "oiPid",
-     oi.created_at AS "oiCreatedat", 
-     o.order_id AS "oOrderid",
-     o.total AS "oTotal"
+    `SELECT 
+      oi.description AS "oiDesc",
+      oi.price AS "oiPrice", 
+      oi.quantity AS "oiQuant",
+      oi.product_id AS "oiPid",
+      oi.created_at AS "oiCreatedat", 
+      o.order_id AS "oOrderid",
+      o.total AS "oTotal"
     FROM order_items AS oi 
-    JOIN order AS o  ON o.order_id = oi.id
-    WHERE o.user_id = $1`,
-    [userid],
+    JOIN "order" AS o  ON o.order_id = oi.order_id 
+    WHERE o.user_id = $1
+      AND o.order_id = $2
+    ORDER BY oi.id`,
+    [userid, orderID],
   );
 
   //if no order
@@ -717,22 +703,46 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //The payment record must be recorded in the db before initiating the external stripe operation
   //skips insertion if conflict duplicate
   let payment = await db.oneOrNone(
-    `INSERT INTO PAYMENTS (order_id, user_id, status,total,idempotency_key) 
-    VALUES($1,$2,$3,$4) 
-    ON CONFLICT DO NOTHING 
+    `INSERT INTO PAYMENTS 
+        (order_id, user_id, status,total,client_idempotency_key) 
+    VALUES($1, $2, $3, $4, $5) 
+    ON CONFLICT (user_id, client_idempotency_key) DO NOTHING 
     RETURNING id, order_id`,
-    [userOrders.oOrderid, userid, status, userOrders.oTotal, idempotenceyKey],
+    [
+      userOrders[0].oOrderid,
+      userid,
+      status,
+      userOrders[0].oTotal,
+      idempotenceyKey,
+    ],
   );
 
-  //if no rows inserted
+  //Retreive the existing record if there is a retry
   if (!payment) {
     //we use the existing record
     payment = await db.one(
-      `SELECT * FROM payments
-      WHERE user_id = $1
-      AND client_idempotency_key = $2`,
+      `SELECT id, order_id, status
+       FROM payments
+       WHERE user_id = $1
+          AND client_idempotency_key = $2`,
       [userid, idempotenceyKey],
     );
+  }
+
+  //prevent reuse of an idempotency key for another order
+  //is this the correct payment operation
+  if (String(payment.order_id) !== String(orderID)) {
+    return res.status(409).json({
+      error: "Idempotency Key belongs to another order",
+    });
+  }
+
+  //avoid restart a payment attempt that is completeed
+  //Only payment attempts in certain states are eligible to proceed throught checkout
+  if (!["initiated", "pending"].includes(payment.status)) {
+    return res.status(409).json({
+      error: "Payment is no longer eligible for checkout",
+    });
   }
 
   //stripe idempotency key
@@ -743,59 +753,88 @@ router.post("/orders/checkout-session", JWTAuth, async (req, res) => {
   //the line items represents the individual products or services being purchased with that session
   const lineItems = userOrders.map((items) => ({
     price_data: {
-      currency: "USD",
-      unit_amount: items.oiPrice, //this must be a non negative integer
+      currency: "usd",
+      unit_amount: Number(items.oiPrice), //this must be a non negative integer
       product: items.oiPid, //items product id from db
       product_data: {
         name: items.oiDesc, //the product name
       },
       //property of each individual item
-      quantity: items.oiQuant,
+      quantity: Number(items.oiQuant),
     },
   }));
 
-  //Create stripe checkout session
-  //session instance
-  //the paramter requred to create the checout session and request options
-  const session = await stripe.checkout.sessions.create(
-    {
-      //items that the user bought, need to index db
-      mode: "payment", //one time payments
-      client_reference_id: payment.order_id, //order id to reference the checkout session
-      line_items: lineItems,
-      //session metadata
-      metadata: {
-        payment_id: payment.id, //payment id to identify; payment
-        order_id: payment.order_id, // order id to  identigy order
-      },
+  //if retry where there is an existing session
+  //determine whether a Stripe checkout session has already been created for that particulat payment attempt
+  //if exists then redirect back to the checkoutURL
 
-      //if payment success, this page will be returned to user
-      success_url: `https://${process.env.HOST}/success.html`,
-      //cancel order
-      cancel_url: `https://${process.env.HOST}/cancel.html`,
-    },
-    {
-      //if the first request failed, the API re executes with the same key and returns a new response
-      //Stripe can prevent duplicate checout sessions from being created, but only if it is using the same idempotency ey
-      //same key -> idempotent
-      //same key + same requests parameters = same operation
-      //derive the key from the payment id to identify the payment
-      //so every retry payment atttempt will use the same stripe key and req parameters
-      idempotencyKey: stripeKey,
-    },
-  );
+  let session;
+  //if there is an existing sesison when retrying the req use the exsitng one and update instead of creating one
+  if (payment.stripe_session_id) {
+    session = await stripe.checkout.sessions.retrieve(
+      payment.stripe_session_id,
+    );
+  } else {
+    //if no existing checkout seesion create one
+    session = await stripe.checkout.sessions.create(
+      {
+        //items that the user bought, need to index db
+        mode: "payment", //one time payments
+
+        client_reference_id: String(payment.order_id), //order id to reference the checkout session
+
+        line_items: lineItems,
+
+        //session metadata
+        metadata: {
+          payment_id: String(payment.id), //payment id to identify; payment
+          order_id: String(payment.order_id), // order id to  identigy order
+        },
+
+        //if payment success, this page will be returned to user
+        success_url: `https://${process.env.HOST}/success.html`,
+
+        //cancel order
+        cancel_url: `https://${process.env.HOST}/cancel.html`,
+      },
+      {
+        //if the first request failed, the API re executes with the same key and returns a new response
+        //Stripe can prevent duplicate checout sessions from being created, but only if it is using the same idempotency ey
+        //same key -> idempotent
+        //same key + same requests parameters = same operation
+        //derive the key from the payment id to identify the payment
+        //so every retry payment atttempt will use the same stripe key and req parameters
+        idempotencyKey: stripeKey,
+      },
+    );
+  }
 
   //UPDATE payment status to pending when a checkout session is created
   //also store the sessio id string in the payments table to associate with stripe, unique identifier
   //the session is stored after the checkout session is created
+  //identify by the payment id more precise
   await db.none(
     `UPDATE payments 
-     SET status = $1, 
-     stripe_session_id = $2 
-     WHERE user_id = $3 
-     AND order_id = $4`,
-    ["pending", session.id, userid, session.metadata.order_id],
+     SET 
+      status = $1, 
+      stripe_session_id = $2 
+     WHERE 
+      id = $3
+      AND status IN ('initiated', 'pending')`,
+    ["pending", session.id, payment.id],
   );
+
+  //avoid redirect to an expired of completed session
+  //it ensures that the session is still usable before redirecting customer
+  //so we can either retrieve or create a new session
+  //checking whether the session is no longer accepts checking actiivty or a valid url
+  if (session.status !== "open" || !session.url) {
+    //req is valid, user is authenticated, idempotency key is valid, the session exists
+    //but the current state of the resource conflict with the requested operation
+    return res.status(409).json({
+      error: "Checkout session is no longer active",
+    });
+  }
 
   //redirect the customer to stripe checkout page
   //customer deals with stripe

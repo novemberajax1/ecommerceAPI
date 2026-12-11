@@ -1,61 +1,72 @@
 import { body, param, validationResult } from "express-validator";
 
-//add cart
+// Validate adding cart items
 const addCartItems = [
   body("quantity")
+    .custom((value) => {
+      return typeof value === "number" || typeof value === "string";
+    })
+    .withMessage("Invalid quantity type")
+    .bail()
     .trim()
     .notEmpty()
-    .withMessage("Quantity required")
-    .isInt({ min: 1 }) //check integer strings as well, with a minimunm of 1
-    .withMessage("Invalid integer")
-    .toInt(), //32 bit integer in db
+    .withMessage("Quantity is required")
+    .bail()
+    .isInt({ min: 1 })
+    .withMessage("Invalid quantity")
+    .bail()
+    .toInt(),
 
-  //no convert, using 64 bit integer in db
+  // Preserve BIGINT identifiers as strings
   body("pID")
+    .isString()
+    .withMessage("Product ID must be a string")
+    .bail()
     .trim()
     .notEmpty()
-    .withMessage("Product id is required")
-    .isInt() //check integer strings as well
+    .withMessage("Product ID is required")
+    .bail()
+    .isInt({ min: 1 })
     .withMessage("Invalid product ID"),
 ];
 
-//removal of items
-//check cart items id
-//the cart item is 64 bit BIGINT
-
+// Validate removal of cart items
 const removeItems = [
   param("ciID")
     .trim()
     .notEmpty()
-    .withMessage("Cart item id required")
-    .isInt()
-    .withMessage("Invalid cart item id"),
+    .withMessage("Cart item ID is required")
+    .bail()
+    .isInt({ min: 1 })
+    .withMessage("Invalid cart item ID"),
 ];
 
-//check shipping from body from user during order creation
-//enforce at top level app level
-//check empty, check. valid string,normalize string, check valid value
+// Validate shipping method
 const checkShipping = [
   body("shipping")
+    .isString()
+    .withMessage("Shipping must be a string")
+    .bail()
     .trim()
-    .notEmpty() //check empty
+    .notEmpty()
     .withMessage("Shipping is required")
-    .isString() //check string
-    .withMessage("Invalid shipping")
-    .toLowerCase() //normalize
+    .bail()
+    .toLowerCase()
     .isIn(["standard", "express"])
-    .withMessage("Invalid shopping method"),
+    .withMessage("Invalid shipping method"),
 ];
 
+// Handle validation errors
 function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
-    return res.status(400).send({
+    return res.status(400).json({
       error: error.array(),
     });
   }
-  next();
+
+  return next();
 }
 
 export { addCartItems, removeItems, checkShipping, inputErrhandle };

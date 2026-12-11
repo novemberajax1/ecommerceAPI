@@ -25,6 +25,10 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
   //default values are set as page and limit are optional
   const { q, page = 1, limit = 10 } = req.query;
 
+  //convert paagination parameters
+  const pageNumber = Number(page);
+  const limitNumber = Number(limit);
+
   //calculate the offset, offset calculated from the server
   //how much results db should skip before returning results
   //as the user proceeds to a different page, the offset gets bigger
@@ -33,7 +37,10 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
   //page - 1 to skip the previous page results, as it goes it gets bigger continously
   //each new page skips 10 results
   //determines how much to skep as page progressess
-  const offset = (page - 1) * limit;
+  const offset = (pageNumber - 1) * limitNumber;
+
+  //escape sql pattrn matching characters
+  const searchTerm = q.replace(/[\\%_]/g, "\\$&");
 
   //search by name with a specific pattern, widen the search scope
   //any sequence of charactes can appear before or after the seach term
@@ -44,28 +51,21 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
   //if some products are updated, postgres does not care about ordering
   //select available products
   const products = await db.any(
-    `SELECT product_id, 
+    `SELECT
+      product_id, 
       description,
       price, 
       stock_quantity
-      FROM products
-      WHERE description ILIKE $1 AND is_active = TRUE
-      ORDER BY product_id 
+    FROM products
+    WHERE description ILIKE $1 
+      AND is_active = TRUE
+    ORDER BY product_id 
       LIMIT $2 
       OFFSET $3 `, //how much to skip
-    [`%${q}%`, limit, offset],
+    [`%${searchTerm}%`, limit, offset],
   );
 
-  //need to determine if the user search term does not
-  //correspond to the products in the databse
-  //then we show not found or simply does not exists
-  //this is not about availability or stock
-  if (products.length === 0) {
-    return res.status(404).send({
-      error: `No search results for ${q}`,
-      products: [], //signify that no items were found
-    });
-  }
+  //if the product is not searcha meanig nis not avalable
 
   //expect an array of rows
   const result = products.map((product) => ({
@@ -76,7 +76,12 @@ router.get("/search", productSearch, inputErrhandle, async (req, res) => {
   }));
 
   return res.status(200).send({
-    result,
+    result, //if no products returend then empty array
+    pagination: {
+      page: pageNumber,
+      limit: limitNumber,
+      returned: result.length,
+    },
   });
 });
 
@@ -91,10 +96,13 @@ router.get("/:id", productSpecific, inputErrhandle, async (req, res) => {
   //the product id column is a 64 bit BIGINT
   const findProduct = await db.oneOrNone(
     `SELECT 
-     product_id, description, 
-     price, stock_quantity
-     FROM products 
-     WHERE product_id = $1 AND is_active = TRUE`,
+      product_id,
+      description, 
+      price,
+      stock_quantity
+    FROM products 
+    WHERE product_id = $1 
+      AND is_active = TRUE`,
     [productid],
   );
 

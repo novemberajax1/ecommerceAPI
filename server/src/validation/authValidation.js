@@ -1,44 +1,56 @@
 import { body, validationResult } from "express-validator";
 
 const crendentialValidate = [
-  body("name")
-    .trim()
-    .notEmpty()
-    .withMessage("Name is required")
-    .isString()
-    .withMessage("Invalid name"),
   body("email")
+    .isString()
+    .withMessage("Email must be a string")
+    .bail()
     .trim()
     .notEmpty()
     .withMessage("Email cannot be empty")
+    .bail()
     .isEmail()
     .withMessage("Valid email is required")
+    .bail()
     .normalizeEmail(),
-  body("password") //allow whitespace in passwords
+
+  body("password")
+    .isString()
+    .withMessage("Password must be a string")
+    .bail()
     .notEmpty()
     .withMessage("Password cannot be empty")
-    .isString()
-    .withMessage("Invalid Password"),
+    .bail()
+    .isLength({ min: 15, max: 128 })
+    .withMessage("Password must contain between 15 and 128 characters"),
 ];
 
 const credientialLogin = [
   body("email")
+    .isString()
+    .withMessage("Email must be a string")
+    .bail()
     .trim()
     .notEmpty()
     .withMessage("Email cannot be empty")
+    .bail()
     .isEmail()
     .withMessage("Valid email is required")
+    .bail()
     .normalizeEmail(),
-  body("password") //allow whitespace in passwords
+
+  body("password")
+    .isString()
+    .withMessage("Password must be a string")
+    .bail()
     .notEmpty()
     .withMessage("Password cannot be empty")
-    .isString()
-    .withMessage("Invalid Password"),
+    .bail()
+    .isLength({ max: 128 })
+    .withMessage("Invalid password length"),
 ];
 
-//when there is a password error, only return the msg
-// , the location of the error and the path but no the actual value
-//not returning the password value when password do not match
+// Return validation errors without exposing submitted values
 function inputErrhandle(req, res, next) {
   const error = validationResult(req).formatWith(({ msg, path, location }) => {
     return {
@@ -49,11 +61,12 @@ function inputErrhandle(req, res, next) {
   });
 
   if (!error.isEmpty()) {
-    return res.status(400).send({
+    return res.status(400).json({
       error: error.array(),
     });
   }
-  next();
+
+  return next();
 }
 
 export { crendentialValidate, credientialLogin, inputErrhandle };

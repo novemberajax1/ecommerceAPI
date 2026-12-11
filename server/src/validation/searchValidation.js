@@ -1,53 +1,62 @@
 import { query, param, validationResult } from "express-validator";
-//saarch a wide range of product matches specific q pattern
+
+// Validate product search
 const productSearch = [
-  query("q") //this is a required query paramter
+  query("q")
+    .isString()
+    .withMessage("Search term must be a string")
+    .bail()
     .trim()
     .notEmpty()
-    .withMessage("Search term is required")
-    .isString()
-    .withMessage("Invalid search term"),
+    .withMessage("Search term is required"),
 
-  //declare optional, receive as strings and transforms to int
-  //safely transforms
-  //isInt work for both string and number typee
-  //accepts valid integer strings but not "abc" strings
-  //more flexibility
+  // Validate page number
   query("page")
     .optional()
+    .isString()
+    .withMessage("Invalid page type")
+    .bail()
     .trim()
-    .isInt({ min: 1 }) //start fromm page 1, no negative values
+    .isInt({ min: 1 })
     .withMessage("Invalid page")
-    .toInt(), //32 bit integer
-  //declare optional, string to int
+    .bail()
+    .toInt(),
+
+  // Validate number of products per page
   query("limit")
     .optional()
+    .isString()
+    .withMessage("Invalid limit type")
+    .bail()
     .trim()
-    //this method works for both string and number
     .isInt({ min: 10, max: 100 })
-    .withMessage("Invalid limit,items per page should be within 10 and 100")
+    .withMessage("Items per page must be between 10 and 100")
+    .bail()
     .toInt(),
 ];
 
-//searches for specific product using id
+// Validate a specific product ID
 const productSpecific = [
   param("id")
     .trim()
     .notEmpty()
-    .withMessage("ProductID is required")
-    .isInt()
-    .withMessage("Invalid product id"),
+    .withMessage("Product ID is required")
+    .bail()
+    .isInt({ min: 1 })
+    .withMessage("Invalid product ID"),
 ];
 
+// Handle validation errors
 function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
-    return res.status(400).send({
+    return res.status(400).json({
       error: error.array(),
     });
   }
-  next();
+
+  return next();
 }
 
 export { productSearch, productSpecific, inputErrhandle };

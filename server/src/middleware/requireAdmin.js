@@ -1,34 +1,38 @@
-import db from "../database/postgres.js"; //
-//the .js extension is requires for ES module resolution
+import db from "../database/postgres.js";
 
-//Auth middleware
-//name export for easy identification
-//no need to search through everything
+// Administrator authorization middleware
 export async function requireAdmin(req, res, next) {
-  //the admin defintly will have an id of 1, it will be the seed data inserted before users
-  //db access current
-  const id = req.auth.userID; //this is inthe JWT payload
+  // Retrieve the authenticated user's ID
+  const id = req.auth.userID;
 
-  //source of truth, retirn one result
-  // it reflect the current role directly instead of when the JWT has issued
-  //if stored inside the JWT payload
-
-  const results = await db.oneOrNone(
-    "SELECT role FROM users WHERE id = $1",
-    id, //check id
-  );
-  //User not found
-  if (results === null) {
-    return res.status(404).send({
-      error: "Not found",
+  if (!id) {
+    return res.status(401).json({
+      error: "Unauthorized",
     });
   }
-  //check first role
-  //returns one role
+
+  // Retrieve the user's current role from the database
+  const results = await db.oneOrNone(
+    `SELECT role
+     FROM users
+     WHERE id = $1`,
+    [id],
+  );
+
+  // Check whether the authenticated account still exists
+  if (!results) {
+    return res.status(401).json({
+      error: "Unauthorized",
+    });
+  }
+
+  // Verify administrator privileges
   if (results.role !== "admin") {
-    return res.status(403).send({
+    return res.status(403).json({
       error: "Forbidden",
     });
   }
-  next(); //pass control to req handler
+
+  // Authorization successful
+  return next();
 }

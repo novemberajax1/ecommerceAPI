@@ -1,90 +1,89 @@
 import { body, param, validationResult } from "express-validator";
 
+// Validate product creation
 const adminProductValidate = [
   body("description")
-    .trim()
-    .notEmpty()
-    .withMessage("Description is a required field")
     .isString()
-    .withMessage("Invalid description"),
+    .withMessage("Invalid description")
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage("Description is required"),
+
   body("price")
-    .trim()
-    .notEmpty()
-    .withMessage("Price is required")
-    .isFloat({ min: 0 })
+    .custom((value) => typeof value === "number")
+    .withMessage("Price must be a number")
+    .bail()
+    .isInt({ min: 0 })
     .withMessage("Invalid price"),
+
   body("stk_quantity")
-    .trim()
-    .notEmpty()
-    .withMessage("Quantity is required")
-    .isInt({ min: 1 }) //set min to 1 when the admin is creating the product
+    .custom((value) => typeof value === "number")
+    .withMessage("Quantity must be a number")
+    .bail()
+    .isInt({ min: 1 })
     .withMessage("Invalid quantity"),
 ];
 
-//for the update route for the admin at least one need to be provided
-const allowedFields = ["price", "stock_quantity ", "is_active"];
+// Supported fields for partial product updates
+const allowedFields = ["price", "quantity", "is_active"];
 
+// Require at least one supported field
 const requiredUpdateField = body()
   .isObject()
+  .withMessage("Request body must be an object")
+  .bail()
   .custom((value) => {
-    //some to check whether at least one array element meets a condition it returns true as soon as possible
-
     return allowedFields.some((field) => {
-      //this returns true if the specified prperty is a direct property of the oobject
-      //you need to return the values if not undefined will be return which invalidates .some
-      //every response is false even when the body contains a valid field
-      //false result will reject exactly the requests
-      return Object.hasOwn(value, field); //check whether each property has a value
+      return Object.hasOwn(value, field);
     });
   })
-  .withMessage("At least one product fiels must be provided");
+  .withMessage("At least one product field must be provided");
 
-//set optional
+// Validate partial product updates
 const adminUpdateProductValidate = [
-  param("id")
-    .trim()
-    .isInt({ min: 1 }) //check valid integer
-    .withMessage("Invalid ID "),
+  param("id").trim().isInt({ min: 1 }).withMessage("Invalid product ID"),
 
-  //this check if at least one field is provided after the product id
   requiredUpdateField,
 
   body("price")
     .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("Price is required")
-    .isFloat({ min: 0 })
+    .custom((value) => typeof value === "number")
+    .withMessage("Price must be a number")
+    .bail()
+    .isInt({ min: 0 })
     .withMessage("Invalid price"),
+
   body("quantity")
     .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("Quantity is required")
-    .isInt({ min: 0 }) //0 is allowed in inventory state
+    .custom((value) => typeof value === "number")
+    .withMessage("Quantity must be a number")
+    .bail()
+    .isInt({ min: 0 })
     .withMessage("Invalid quantity"),
-  body("is_active") //handles null so cannot set null, as not boolean
+
+  body("is_active")
     .optional()
     .custom((value) => typeof value === "boolean")
     .withMessage("is_active must be a boolean"),
 ];
 
+// Validate product deletion
 const adminDeleteProductValidate = [
-  param("id")
-    .trim()
-    .isInt({ min: 1 }) //check valid integer
-    .withMessage("Invalid product ID"),
+  param("id").trim().isInt({ min: 1 }).withMessage("Invalid product ID"),
 ];
 
+// Handle validation errors
 function inputErrhandle(req, res, next) {
   const error = validationResult(req);
 
   if (!error.isEmpty()) {
-    return res.status(400).send({
+    return res.status(400).json({
       error: error.array(),
     });
   }
-  next();
+
+  return next();
 }
 
 export {

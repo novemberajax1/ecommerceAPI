@@ -1,12 +1,39 @@
 export const error_handler = (err, req, res, next) => {
-  //the actual error is logged at error level
+  // Delegate if the response has already started
   if (res.headersSent) {
     return next(err);
   }
 
-  //unexcpected
-  console.error(err); //showing at the error level
-  return res.status(500).send({
-    error: "Internal server error",
+  // Default error status
+  let status = 500;
+
+  const errorStatus = err.status ?? err.statusCode;
+
+  // Check whether the error contains a valid HTTP status
+  if (
+    Number.isInteger(errorStatus) &&
+    errorStatus >= 400 &&
+    errorStatus <= 599
+  ) {
+    status = errorStatus;
+  }
+
+  // Handle server-side errors
+  if (status >= 500) {
+    console.error({
+      name: err.name,
+      code: err.code,
+      status,
+      method: req.method,
+    });
+
+    return res.status(status).json({
+      error: "Internal server error",
+    });
+  }
+
+  // Handle client-side errors
+  return res.status(status).json({
+    error: "Invalid request",
   });
 };

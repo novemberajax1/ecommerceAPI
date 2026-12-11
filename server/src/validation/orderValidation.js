@@ -1,10 +1,9 @@
-import { param, validationResult } from "express-validator";
-
-//validator params
+import { param } from "express-validator";
 
 export const getOrderValidation = param("id")
   .trim()
   .notEmpty()
-  .withMessage("Order id is required")
+  .withMessage("Order ID is required")
+  .bail()
   .isInt({ min: 1 })
-  .withMessage("Invalid Order ID");
+  .withMessage("Invalid order ID");

@@ -22,12 +22,14 @@ export async function createCheckoutSession(req, res) {
 
   const idempotenceyKey = req.get("Idempotency-Key");
 
+  //empty idempotency key
   if (!idempotenceyKey) {
     return res.status(400).json({
       error: "Key required",
     });
   }
 
+  //invaslid uuid key
   if (!uuidValidate(idempotenceyKey)) {
     return res.status(400).json({
       error: "Invalid Key",
@@ -77,16 +79,6 @@ export async function createCheckoutSession(req, res) {
     const price = new Decimal(items.oiPrice);
     const quantity = Number(items.oiQuant);
 
-    if (
-      !price.isFinite() ||
-      !price.isInteger() ||
-      price.isNegative() ||
-      !Number.isInteger(quantity) ||
-      quantity <= 0
-    ) {
-      throw new Error("Invalid stored order item");
-    }
-
     return {
       price_data: {
         currency: "usd",
@@ -102,7 +94,7 @@ export async function createCheckoutSession(req, res) {
   });
 
   // Calculate the subtotal from the stored order items.
-
+  //calculation of linnesubtotal inside the all products totla start from decimal 0
   const itemsTotal = userOrders.reduce((total, item) => {
     return total.plus(new Decimal(item.oiPrice).times(item.oiQuant));
   }, new Decimal(0));
@@ -115,15 +107,6 @@ export async function createCheckoutSession(req, res) {
   // Do not use current shipping prices for an existing order.
 
   const shippingCost = expectedTotal.minus(itemsTotal);
-
-  if (
-    !expectedTotal.isFinite() ||
-    !expectedTotal.isInteger() ||
-    !shippingCost.isInteger() ||
-    shippingCost.isNegative()
-  ) {
-    throw new Error("Invalid stored order total");
-  }
 
   // Include shipping in Stripe's payment total.
 

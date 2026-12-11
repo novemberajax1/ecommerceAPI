@@ -100,23 +100,23 @@ export async function createOrder(userid, shipping) {
         },
       });
     }
-
+    t;
     // Determine the shipping cost.
     // All monetary amounts are represented in cents.
 
     let shipping_cost;
 
     if (shipping === "standard") {
-      shipping_cost = 500;
+      shipping_cost = 10;
     } else if (shipping === "express") {
-      shipping_cost = 1000;
+      shipping_cost = 40;
     } else {
       throw Object.assign(new Error("Invalid shipping method"), {
         orderStatus: 400,
       });
     }
 
-    const finalPrice = orderTotal.plus(shipping_cost);
+    const finalPrice = orderTotal.plus(shipping_cos);
 
     // Create the order with a pending payment status.
 

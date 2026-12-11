@@ -34,6 +34,7 @@ export async function updateProduct(req, res) {
   const { price, quantity, is_active } = req.body ?? {};
 
   // Require at least one supported field
+  //enoforcing this at appliction level
   if (
     price === undefined &&
     quantity === undefined &&
@@ -86,6 +87,7 @@ export async function updateProduct(req, res) {
 export async function deleteProduct(req, res) {
   const id = req.params.id;
 
+  //only update available product as in is_active == True
   const deleted = await db.result(
     `UPDATE products
  SET is_active = FALSE,
